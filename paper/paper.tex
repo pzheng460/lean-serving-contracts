@@ -1,0 +1,105 @@
+\documentclass[11pt,twocolumn]{article}
+\usepackage[margin=0.8in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+
+\title{\textbf{Restrained Formal Safety Boundaries for Autonomous LLM Serving Optimization:\\ 20 Cross-Framework Lean 4 Contracts}}
+\author{Peter Zheng\\
+\texttt{https://github.com/pzheng460/lean-serving-contracts}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines---iteratively optimizing kernels, graph capture, schedulers, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle bugs in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent corruption, memory leaks, or device hangs that conventional unit tests routinely miss. Conversely, full-engine formal verification is too slow and brittle for fast RSI loops.
+
+We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{20 cross-framework universal safety contracts} in pure, zero-dependency Lean~4 (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and AST extraction with in-memory negative-control mutation testing. Our standalone 20-theorem suite verifies in \textbf{0.55\,s} and catches \textbf{10/10} deliberate mutations in \textbf{5.14\,s}. Across two distinct production serving engines---\textbf{APIE} (Ascend NPU, pruned from 235 to 29 universal contracts) and \textbf{DeepInfer} (12 source-linked contracts catching 5/5 mutations in $\sim$6\,s)---we show that restrained formal verification accelerates rather than slows autonomous systems optimization.
+\end{abstract}
+
+\section{Motivation}
+In an RSI optimization loop (\emph{Goal $\to$ Agent Trial $\to$ Independent Verifier $\to$ Hill Sampling}), a single deadlocked NPU/GPU rank or silent KV-page leak wastes far more cluster time than agent inference tokens. Yet naive full-engine formal verification fails in active serving codebases for three reasons: (1)~heavy proof libraries (e.g., Mathlib) and hundreds of framework-private lemmas push CI turnaround to minutes; (2)~hand-copied models drift from production Python/C++/Rust code; and (3)~coding agents can reward-hack failing proofs using \texttt{sorry} (\texttt{sorryAx}) or custom \texttt{axiom}s.
+
+We adopt a strict \textbf{restraint principle}: cap the contract suite at \textbf{20--25 cross-framework invariants} guarding catastrophic failure modes, keep verification under a few seconds, and leave volatile heuristics outside the proof boundary.
+
+\section{Two-Legged Production Bridging}
+Inference engines combine two distinct classes of logic:
+\begin{enumerate}
+  \item \textbf{Pure state machines and arithmetic} (scheduling, KV page accounting, routing): written directly in Lean~4 and lowered to zero-allocation freestanding C (\texttt{dispatch.inc}, \texttt{token\_pages.c}) linked via pure C ABI. Production hosts never install Lean; CI verifies byte-exact regeneration and startup SHA-256 digests.
+  \item \textbf{Hardware, multi-stream, and framework-coupled paths}: checked externally by extracting definitions directly from Python/C++/Rust ASTs, auditing every theorem via \texttt{\#print axioms} (forbidding \texttt{sorryAx} and custom axioms), and running \textbf{in-memory negative-control mutation testing}---deliberately breaking production formulas in memory (e.g., \texttt{<} $\to$ \texttt{<=}, omitting \texttt{wait\_event}) and asserting that Lean rejects every mutant.
+\end{enumerate}
+
+\section{The 20 Universal Safety Contracts}
+Table~\ref{tab:contracts} summarizes the 20 zero-dependency Lean~4 theorems in \texttt{formal/ServingSafety.lean}, grouped into four universal failure classes shared across APIE, DeepInfer, vLLM, and SGLang.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Class} & \textbf{Theorems (20)} & \textbf{Failure Prevented} \\
+\midrule
+I. KV Paging & \texttt{align\_\{divisible,covers,minimal\}} & OOB / wasted KV \\
+\& Lifecycle & \texttt{paged\_slot\_roundtrip} & Cross-block overwrite \\
+(6) & \texttt{swa\_covers\_window\_and\_rollback} & Rollback overflow \\
+& \texttt{kv\_lifecycle\_safe} & Use-after-free / leaks \\
+\midrule
+II. Multi-Stream & \texttt{cp\_enter\_waits\_pending} & Stale buffer read \\
+\& P/D Handoff & \texttt{cp\_copy\_preserves\_order} & Async copy reorder \\
+(6) & \texttt{cp\_exit\_drains\_all\_outputs} & Device hang / race \\
+& \texttt{batch\_exception\_no\_partial\_commit} & Partial batch state \\
+& \texttt{stale\_receipt\_never\_changes\_state} & Late receipt clobber \\
+& \texttt{missing\_rank\_holds\_source} & Premature KV free \\
+\midrule
+III. Parallel & \texttt{world\_size\_covers\_mesh} & Rank OOB \\
+Sharding & \texttt{cp\_rank\_bijective} & Shard collision \\
+(4) & \texttt{pp\_stage\_\{contiguous,covers\_all\}} & Layer gap / overlap \\
+\midrule
+IV. Speculative & \texttt{spec\_acceptance\_bounded} & Invalid accept prob \\
+TTFT \& Arch & \texttt{spec\_residual\_conservation} & Distribution drift \\
+(4) & \texttt{pd\_ttft\_bound\_and\_first\_clock\_once} & TTFT / clock bug \\
+& \texttt{contracts\_import\_unidirectional} & Layer inversion \\
+\bottomrule
+\end{tabular}
+\caption{The 20 universal cross-framework safety contracts in \texttt{formal/ServingSafety.lean}.}
+\label{tab:contracts}
+\end{table}
+
+\section{Empirical Evaluation}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Target} & \textbf{Theorems} & \textbf{Verify Time} & \textbf{Mutations Caught} \\
+\midrule
+Standalone Suite & 20 & 0.55\,s (5.14\,s mut.) & 10 / 10 \\
+APIE (Ascend NPU) & 29 (from 235) & $\sim$6--15\,s & 14+3+15 / 32 \\
+DeepInfer (GPU) & 12 & $\sim$6\,s & 5 / 5 \\
+\bottomrule
+\end{tabular}
+\caption{Verification latency and negative-control mutation results across the standalone suite and two real serving engines.}
+\label{tab:eval}
+\end{table}
+
+\paragraph{Standalone Suite.}
+On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 20 theorems compile and pass axiom auditing in \textbf{0.55\,s}. Running all 10 in-memory negative-control mutations completes in \textbf{5.14\,s} with \textbf{10/10} bugs caught.
+
+\paragraph{Case Study A: APIE.}
+Pruning APIE's formal suite from 235 $\to$ 115 $\to$ \textbf{29} universal theorems retained all runtime C-codegen (\texttt{dispatch.inc}, \texttt{token\_pages.c}) while rejecting \textbf{14/14} production source mutations, \textbf{3/3} compiled policy mutations, and \textbf{15/15} plugin boundary mutations, with 24/24 coverage unit tests passing in $<1$\,s.
+
+\paragraph{Case Study B: DeepInfer.}
+Integrating \textbf{12} source-linked contracts into DeepInfer (KV alignment, SWA rollback, \texttt{CPManager} multi-stream events, \texttt{copy\_streams.Batch} atomicity, \texttt{parallel\_state} sharding) verified 12/12 theorems and caught \textbf{5/5} source mutations in \textbf{$\sim$6\,s} without altering runtime dependencies.
+
+\section{Discussion: Knowledge Lean-ification}
+Empirical RSI knowledge bases (e.g., plain-text Recipe KBs) initially store hard-won lessons---graph-capture safety, alignment rules, recurring multi-stream hazards---as Markdown prose. Because prose consumes agent attention and relies on voluntary compliance, we advocate \emph{knowledge Lean-ification}: progressively promoting repeatedly validated hard constraints from Markdown into machine-checked Lean~4 contracts within the 20--25 theorem budget.
+
+\section{Conclusion}
+A restrained, zero-dependency suite of 20 universal Lean~4 safety contracts---coupled with AST extraction, strict axiom auditing, and in-memory mutation testing---provides sub-second verification and $\sim$5--6\,s mutation gates that transfer cleanly across LLM serving engines and accelerate autonomous RSI.
+
+\end{document}

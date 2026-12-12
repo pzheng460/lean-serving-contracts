@@ -1,0 +1,23 @@
+name: Verify Lean 4 Serving Contracts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lean 4 toolchain via elan
+        shell: bash
+        run: |
+          TOOLCHAIN=$(cat formal/lean-toolchain)
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --no-modify-path --default-toolchain "$TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Verify all 20 universal theorems and 10 negative-control mutations
+        run: python3 formal/check_contracts.py --mutation-check
