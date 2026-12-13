@@ -24,6 +24,23 @@ In an RSI loop (`Goal → Agent Trial → Independent Verifier → Hill Sampling
 Our key design principle is therefore **restraint**:
 > *The goal of Lean 4 in RSI infrastructure is to **accelerate** safe optimization. Cap the contract suite at ~20–25 cross-framework invariants that guard catastrophic failures (hangs, memory corruption, leaks, silent sampling drift), keep verification under a few seconds, and leave volatile heuristics outside the proof boundary.*
 
+### 1.1 Why Lean 4? (Comparison with Unit Tests, Fuzzing, and TLA+/SMT)
+
+A natural question is why Lean 4 is chosen over conventional testing, model checkers, or SMT solvers. In an autonomous RSI loop, Lean 4 uniquely combines four properties:
+
+| Mechanism | Universal Coverage ($\forall$) | Direct Production Codegen | Sub-second Deterministic Gate | Anti-Cheating & LLM Fluency |
+| :--- | :---: | :---: | :---: | :---: |
+| **Unit Tests / Fuzzing** | Sampled only (misses corner shapes/ranks) | N/A | Fast, but noisy on concurrency | Agent can overfit tests |
+| **TLA+ / Z3 (SMT)** | Bounded / SMT-decidable | No (manual rewrite → spec drift) | Solver timeouts / flakiness | High spec drift risk |
+| **Lean 4 (zero Mathlib)** | **Full $\forall$ mathematical proof** | **Yes (freestanding pure C ABI)** | **~0.55 s deterministic kernel** | **`#print axioms` + metaprogramming + high LLM fluency** |
+
+Specifically, Lean 4 prevents five high-cost failure modes that unit tests routinely miss until 20–45 minute multi-rank hardware runs fail:
+1. **Multi-stream deadlocks and stale reads** (missing `wait_event` or undrained output events causing watchdog hangs on 16+ ranks).
+2. **KV-cache out-of-bounds, cross-block overwrites, and slow orphan-page leaks** (off-by-one alignment, missing rollback on partial allocation failure, or premature page reuse without a retirement receipt).
+3. **Distributed parallelism sharding bugs** (pipeline layer gaps/overlaps or non-bijective CP/DCP rank mappings).
+4. **Silent speculative-decoding distribution drift** (inverted rejection residuals that still generate fluent text while quietly degrading accuracy).
+5. **Architecture erosion and proof reward-hacking** (agents adding reverse imports from `contracts/` to upper engine layers, or sneaking `sorry` / custom `axiom`s past CI—caught immediately by `contracts_import_unidirectional` and `#print axioms`).
+
 ---
 
 ## 2. Two-Legged Bridging Between Lean 4 and Production Engines

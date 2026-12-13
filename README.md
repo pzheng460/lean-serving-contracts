@@ -9,7 +9,8 @@ Modern LLM serving engines (vLLM, SGLang, DeepInfer, APIE) are increasingly opti
 Full-engine formal verification is too slow and brittle for fast RSI loops. Instead, this repository codifies a **restrained (~20 theorem) universal safety boundary** in pure, zero-dependency Lean 4 (`v4.36.0`) that compiles in **~0.55 seconds** and is validated by **in-memory negative-control mutation testing** (~5.1 seconds for 10 mutations).
 
 > **Accompanying Short Paper:**
-> - Markdown: [paper/paper.md](paper/paper.md)
+> - English (Markdown): [paper/paper.md](paper/paper.md)
+> - 中文版 (Markdown): [paper/paper.zh.md](paper/paper.zh.md)
 > - LaTeX (arXiv / workshop ready): [paper/paper.tex](paper/paper.tex)
 
 ---
@@ -97,7 +98,8 @@ $$\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}
 │   ├── ServingSafety.lean    # All 20 zero-dependency universal proofs + axiom audit
 │   └── check_contracts.py    # Verification & 10 in-memory mutation checks
 ├── paper/
-│   ├── paper.md              # Accompanying short paper (Markdown)
+│   ├── paper.md              # Accompanying short paper (English)
+│   ├── paper.zh.md           # 配套小论文（中文版）
 │   └── paper.tex             # Accompanying short paper (LaTeX)
 ├── .github/workflows/
 │   └── verify.yml            # CI: Lean 4.36.0 + mutation-check on every push/PR
