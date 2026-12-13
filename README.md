@@ -65,17 +65,9 @@ All 20 theorems live in [`formal/ServingSafety.lean`](formal/ServingSafety.lean)
 
 ---
 
-## Cross-Framework Production Evidence
+## Empirical Validation & Historical Bug Replay (vLLM)
 
-| Engine | Hardware / Stack | Scope Verified | Feedback Time | Negative-Control Mutations |
-| :--- | :--- | :--- | :---: | :---: |
-| **Standalone Suite** (this repo) | Pure Lean 4.36.0 | **20** universal contracts | **0.55s** (5.14s w/ mutations) | **10 / 10** caught |
-| **Production NPU Engine** | Ascend NPU (Rust + Python + Lean C) | Pruned `235 → 115 → 29` universal contracts | ~6–15s | **14/14** source + **3/3** compiled + **15/15** plugin |
-| **DeepInfer** | GPU (Python + CUDA/C++) | **12** source-linked contracts (KV, SWA, CPManager, Batch, parallel_state) | **~6s** | **5 / 5** caught |
-
-### Real Historical Production Bugs Mapped (vLLM)
-
-Rather than relying only on synthetic mutations, `formal/check_contracts.py --mutation-check` includes named reproductions of real high-severity bugs that escaped CI unit tests in `vllm-project/vllm`:
+Rather than relying only on synthetic mutations, `formal/check_contracts.py --mutation-check` verifies all **20 universal contracts** (`~0.55s`) and catches **10/10** in-memory negative-control mutations (`~5.0s`), including named reproductions of real high-severity bugs that escaped CI unit tests in `vllm-project/vllm`:
 
 | vLLM PR | Production Failure Root Cause | Contract Violated |
 | :--- | :--- | :--- |
@@ -97,8 +89,8 @@ For an RSI Trial with hardware Verifier cycle $T_{\text{hw}} \approx 30\text{ mi
 $$\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}} + c_{\text{proof}})$$
 
 - **Break-even point ($c_{\text{proof}} \approx 0$):** $p_{\text{bug}} > 6 / 1800 \approx \mathbf{0.33\%}$ — catching **just 1 catastrophic bug per 300 Trials** already pays for itself.
-- **Why unrestrained Lean slows RSI down:** 200+ brittle framework-private theorems inflate $c_{\text{proof}}$ on benign refactors (which is why we pruned our production NPU engine suite from `235 → 115 → 29`).
-- **Honest scope:** We have not run a randomized 400-Trial Lean-ON vs. Lean-OFF cluster A/B; the claim rests on the break-even model, measured 0.55–6s verification latency, and mutation catch rates. See Section 5 of [paper/paper.md](paper/paper.md) for details.
+- **Why unrestrained Lean slows RSI down:** 200+ brittle framework-private theorems inflate $c_{\text{proof}}$ on benign refactors, whereas capping the suite at 20 universal boundaries keeps proof maintenance near zero.
+- **Honest scope:** We have not run a randomized 400-Trial Lean-ON vs. Lean-OFF cluster A/B; the claim rests on the break-even model, measured 0.55–5s verification latency, and historical vLLM bug replay. See Section 5 of [paper/paper.md](paper/paper.md) for details.
 
 ---
 

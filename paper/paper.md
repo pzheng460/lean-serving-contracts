@@ -9,7 +9,7 @@
 
 Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines—iteratively optimizing operators, graph capture, scheduling, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle regressions in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent accuracy corruption, memory leaks, or device hangs that conventional unit tests frequently miss. Conversely, full-engine formal verification is too slow and tightly coupled to framework-private internals, bottlenecking RSI iteration velocity.
 
-We advocate a **restrained formal-boundary methodology**: rather than proving an entire serving engine, we isolate **~20 cross-framework universal safety contracts** in pure, zero-dependency Lean 4 (`v4.36.0`) and couple them to production code via two complementary bridges—(1) compiling pure state machines to freestanding C for hot-path execution, and (2) AST source extraction with **in-memory negative-control mutation testing** for hardware and multi-stream paths. Across our standalone 20-theorem reference suite (verifying in **0.55 s** and catching **10/10** deliberate mutations in **5.14 s**) and two distinct production serving engines (**a production Ascend NPU serving engine**, pruned from 235 to 29 universal contracts, and **DeepInfer**, where 12 source-linked contracts catch 5/5 mutations in ~6 s), we demonstrate that formal verification can serve as a sub-10-second accelerator—not a drag—for autonomous systems optimization.
+We advocate a **restrained formal-boundary methodology**: rather than proving an entire serving engine, we isolate **20 cross-framework universal safety contracts** in pure, zero-dependency Lean 4 (`v4.36.0`) and couple them to production code via two complementary bridges—(1) compiling pure state machines to freestanding C for hot-path execution, and (2) AST source extraction with **in-memory negative-control mutation testing** for hardware and multi-stream paths. Our 20-theorem reference suite verifies in **0.55 s**, catches **10/10** deliberate mutations in **~5 s**, and directly covers **8 real historical production bugs** that escaped CI unit tests in `vllm-project/vllm`. Combined with a quantitative wall-clock break-even analysis, we demonstrate that restrained formal verification serves as a sub-10-second accelerator—not a drag—for autonomous systems optimization.
 
 ---
 
@@ -56,7 +56,7 @@ Finally, for concurrency and cross-process boundaries that static proofs cannot 
 
 ## 3. The 20 Cross-Framework Universal Safety Contracts
 
-By auditing and pruning a 235-theorem production NPU serving suite and independently porting the core contracts to a second, unrelated inference engine (DeepInfer), we identified **four universal failure classes** comprising **20 framework-agnostic theorems** (implemented in `formal/ServingSafety.lean` with zero external dependencies):
+Across modern LLM inference engines (vLLM, SGLang, and production NPU/GPU runtimes), recurring catastrophic failures cluster into **four universal safety classes** comprising **20 framework-agnostic theorems** (implemented in `formal/ServingSafety.lean` with zero external dependencies):
 
 ### 3.1 Part I: KV Paging, Alignment & Lifecycle (6 Theorems)
 - **`align_divisible`, `align_covers`, `align_minimal`**: Upward alignment `((n + a - 1) / a) * a` produces a multiple of `a` that covers `n` with zero wasted blocks.
@@ -89,17 +89,7 @@ Using Lean `v4.36.0` on a standard laptop (Apple Silicon) with zero external pac
 - **Clean verification + axiom audit (20/20 theorems):** **0.55 seconds** (zero `sorryAx`, only standard Lean kernel axioms `propext`, `Classical.choice`, `Quot.sound`).
 - **In-memory negative-control mutation suite (10/10 deliberate bugs):** **5.14 seconds**, catching 100% of injected bugs across all four categories (dropped alignment rounding, truncated paged slot offset, omitted SWA rollback budget, releasing pages without retirement receipt, omitted side-stream `wait_event`, partial batch commit on error, stale P/D receipt mutating state, premature source release with missing rank, off-by-one PP stage boundary, inverted speculative residual).
 
-### 4.2 Case Study A: Pruning a Production Ascend NPU Serving Engine
-Our internal Ascend NPU serving engine originally accumulated **235** Lean 4 theorems, many proving framework-private helper properties or redundant restatements. In two structured pruning passes:
-1. **Pass 1 (`235 → 115`):** Removed 120 redundant and framework-private theorems while preserving all runtime C-codegen (`dispatch.inc`, `token_pages.c`) and digest checks.
-2. **Pass 2 (`115 → 29`):** Retained only the **29** cross-framework universal safety theorems (15 in `ServingContracts.lean`, 4 in `FirstToken.lean`, 3 in `PrefillDispatch.lean`, 3 in `SchedulerKV.lean`, 2 in `CacheLease.lean`, 1 in `ExecutionPlan.lean`, 1 in `TokenPages.lean`), while keeping all runtime codegen definitions intact.
-- **Result:** All 29 universal theorems pass Lean `v4.36.0` with zero `sorryAx`; in-memory mutation testing rejects **14/14** production source mutations, **3/3** compiled policy mutations, and **15/15** plugin boundary mutations; `pytest tests/test_formal_coverage.py` passes **24/24** tests in `< 1 s`.
-
-### 4.3 Case Study B: Independent Integration into DeepInfer
-To validate cross-framework portability, we integrated a minimal **12-theorem** subset (`DeepInferContracts.lean`) directly into DeepSeek's **DeepInfer** codebase via AST extraction (`check_deepinfer_formal.py`), binding real source formulas for KV alignment, SWA rollback, `CPManager` multi-stream Event sync, `copy_streams.Batch` atomicity, and `parallel_state` rank sharding.
-- **Result:** **12/12** source-linked theorems verified and **5/5** negative-control source mutations caught in **~6 seconds** total, with zero modifications to DeepInfer's runtime dependencies.
-
-### 4.4 Historical Production Bug Replay: 8 Real vLLM Incidents
+### 4.2 Historical Production Bug Replay: 8 Real vLLM Incidents
 To test whether our 20 universal contracts correspond to **real bugs that escaped conventional CI unit tests**—rather than synthetic toy mutations—we audited recent production bugfix commits in **vLLM** (`vllm-project/vllm`) and mapped eight high-severity incidents directly to our contracts:
 
 | # | Real vLLM PR (Commit) | Production Failure Root Cause | Contract Violated |
@@ -140,9 +130,9 @@ With a restrained suite of ~20 universal contracts, benign kernel, graph, or heu
 When a multi-stream or KV-paging bug reaches NPU/GPU hardware, the agent receives opaque symptoms (e.g., watchdog timeouts, multi-rank `AICPU` faults, or silent accuracy drift), often triggering 2–5 wasted diagnostic turns. A Lean failure pinpoints the exact violated invariant in seconds on CPU, conserving both cluster time and the model's attention budget.
 
 ### 5.3 When Lean *Slows* RSI Down (and Honest Scope of Evidence)
-When a formal suite grows unrestrained to 200+ framework-private theorems (as our production NPU engine's initial 235-theorem suite did), $c_{\text{proof}}$ spikes because harmless refactors repeatedly break brittle internal lemmas—turning Lean into a net drag. Pruning the suite from `235 → 115 → 29` directly addresses this failure mode.
+When a formal suite grows unrestrained to 200+ framework-private theorems, $c_{\text{proof}}$ spikes because harmless refactors repeatedly break brittle internal lemmas—turning Lean into a net drag. Capping the suite at **20 universal safety contracts** directly avoids this failure mode.
 
-We note transparently that we have **not** run a controlled 400-Trial randomized A/B campaign with Lean ON versus OFF (which would consume hundreds of NPU-hours). Rather, our acceleration claim rests on (1) the analytical break-even bound ($p_{\text{bug}} > 0.33\%$), (2) measured sub-second/6-second verification latency, and (3) empirical mutation catch rates across both production serving engines.
+We note transparently that we have **not** run a controlled 400-Trial randomized A/B campaign with Lean ON versus OFF (which would consume hundreds of accelerator-hours). Rather, our acceleration claim rests on (1) the analytical break-even bound ($p_{\text{bug}} > 0.33\%$), (2) measured sub-second/5-second verification latency, and (3) empirical replay of real historical production bugs from vLLM.
 
 ---
 

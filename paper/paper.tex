@@ -16,7 +16,7 @@
 \begin{abstract}
 Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines---iteratively optimizing kernels, graph capture, schedulers, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle bugs in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent corruption, memory leaks, or device hangs that conventional unit tests routinely miss. Conversely, full-engine formal verification is too slow and brittle for fast RSI loops.
 
-We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{20 cross-framework universal safety contracts} in pure, zero-dependency Lean~4 (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and AST extraction with in-memory negative-control mutation testing. Our standalone 20-theorem suite verifies in \textbf{0.55\,s} and catches \textbf{10/10} deliberate mutations in \textbf{5.14\,s}. Across two distinct production serving engines---a \textbf{production Ascend NPU engine} (pruned from 235 to 29 universal contracts) and \textbf{DeepInfer} (12 source-linked contracts catching 5/5 mutations in $\sim$6\,s)---we show that restrained formal verification accelerates rather than slows autonomous systems optimization.
+We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{20 cross-framework universal safety contracts} in pure, zero-dependency Lean~4 (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and AST extraction with in-memory negative-control mutation testing. Our 20-theorem suite verifies in \textbf{0.55\,s}, catches \textbf{10/10} deliberate mutations in \textbf{$\sim$5\,s}, and directly covers \textbf{8 real historical production bugs} that escaped CI unit tests in \texttt{vllm-project/vllm}, showing that restrained formal verification accelerates rather than slows autonomous systems optimization.
 \end{abstract}
 
 \section{Motivation}
@@ -70,31 +70,8 @@ TTFT \& Arch & \texttt{spec\_residual\_conservation} & Distribution drift \\
 
 \section{Empirical Evaluation}
 
-\begin{table}[t]
-\centering
-\footnotesize
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lccc@{}}
-\toprule
-\textbf{Target} & \textbf{Theorems} & \textbf{Verify Time} & \textbf{Mutations Caught} \\
-\midrule
-Standalone Suite & 20 & 0.55\,s (5.14\,s mut.) & 10 / 10 \\
-Production NPU Engine & 29 (from 235) & $\sim$6--15\,s & 14+3+15 / 32 \\
-DeepInfer (GPU) & 12 & $\sim$6\,s & 5 / 5 \\
-\bottomrule
-\end{tabular}
-\caption{Verification latency and negative-control mutation results across the standalone suite and two real serving engines.}
-\label{tab:eval}
-\end{table}
-
-\paragraph{Standalone Suite.}
-On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 20 theorems compile and pass axiom auditing in \textbf{0.55\,s}. Running all 10 in-memory negative-control mutations completes in \textbf{5.14\,s} with \textbf{10/10} bugs caught.
-
-\paragraph{Case Study A: Production Ascend NPU Engine.}
-Pruning our production NPU engine's formal suite from 235 $\to$ 115 $\to$ \textbf{29} universal theorems retained all runtime C-codegen (\texttt{dispatch.inc}, \texttt{token\_pages.c}) while rejecting \textbf{14/14} production source mutations, \textbf{3/3} compiled policy mutations, and \textbf{15/15} plugin boundary mutations, with 24/24 coverage unit tests passing in $<1$\,s.
-
-\paragraph{Case Study B: DeepInfer.}
-Integrating \textbf{12} source-linked contracts into DeepInfer (KV alignment, SWA rollback, \texttt{CPManager} multi-stream events, \texttt{copy\_streams.Batch} atomicity, \texttt{parallel\_state} sharding) verified 12/12 theorems and caught \textbf{5/5} source mutations in \textbf{$\sim$6\,s} without altering runtime dependencies.
+\paragraph{Verification Latency and Mutation Testing.}
+On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 20 theorems compile and pass axiom auditing in \textbf{0.55\,s}. Running all 10 in-memory negative-control mutations completes in \textbf{$\sim$5\,s} with \textbf{10/10} bugs caught.
 
 \paragraph{Historical Production Bug Replay (vLLM).}
 Auditing recent bugfix history in \texttt{vllm-project/vllm} surfaced eight real incidents that escaped CI unit tests and directly violate our 20 contracts: premature KV free before async load completion (\textbf{\#32255}), async abort double-free on late receipt (\textbf{\#33377}), missing pinned-buffer event sync in \texttt{\_dummy\_run} (\textbf{\#34866}) and Shared Expert side-stream overlap (\textbf{\#28430}), partial CPU KV block alignment (\textbf{\#28951}), SWA out-of-window block reads (\textbf{\#30887}), speculative recovery/acceptance bugs (\textbf{\#23829}, \textbf{\#29845}), and async PP broadcast deadlocks (\textbf{\#33701}). Six of these failure modes are encoded as named reproducible counterexamples in \texttt{formal/check\_contracts.py --mutation-check}.
