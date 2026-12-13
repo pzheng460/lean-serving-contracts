@@ -84,7 +84,36 @@ To validate cross-framework portability, we integrated a minimal **12-theorem** 
 
 ---
 
-## 5. Discussion: Knowledge Lean-ification
+## 5. Does Lean Actually Accelerate RSI?
+
+A natural reviewer question is whether adding formal verification speeds up or slows down an autonomous RSI loop. Our answer is **yes—if and only if the contract suite is restrained (~20–25 universal invariants, sub-10-second turnaround)**.
+
+### 5.1 Wall-Clock Break-Even Model
+Consider one RSI iteration (`Agent Trial → Gate → Hardware Verifier`). Let:
+- $T_{\text{lean}}$ be the local Lean verification latency ($0.55\text{–}6\text{ s}$);
+- $T_{\text{hw}}$ be the full hardware Verifier cycle (deployment, warmup, multi-wave NPU/GPU benchmark, and crash/hang triage; typically $20\text{–}45\text{ min}$, i.e., $1200\text{–}2700\text{ s}$);
+- $p_{\text{bug}}$ be the probability that an autonomous edit violates a safety boundary (e.g., KV alignment off-by-one, missing side-stream `wait_event`, stale P/D receipt, or sharding mismatch);
+- $c_{\text{proof}}$ be the amortized proof-maintenance overhead per benign Trial.
+
+The expected wall-clock time saved per Trial is:
+
+$$\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}} + c_{\text{proof}})$$
+
+With a restrained suite of ~20 universal contracts, benign kernel, graph, or heuristic optimizations rarely touch the safety invariants ($c_{\text{proof}} \approx 0$) and $T_{\text{lean}} \le 6\text{ s}$. Taking a conservative $T_{\text{hw}} = 1800\text{ s}$ (30 min):
+- **Break-even threshold:** $p_{\text{bug}} > 6 / 1800 \approx \mathbf{0.33\%}$. Catching **just one** catastrophic safety bug every **300 Trials** already yields net wall-clock acceleration.
+- **Practical regime:** At $p_{\text{bug}} = 5\%$ (1 in 20 Trials), expected savings are $\sim 84\text{ s/Trial}$—roughly **9–10 hours of cluster time** over a 400-Trial optimization campaign (such as APIE Issue #186), before even counting multi-round human debugging of silent KV leaks or multi-rank hangs.
+
+### 5.2 Secondary Gain: Diagnostic Precision for Coding Agents
+When a multi-stream or KV-paging bug reaches NPU/GPU hardware, the agent receives opaque symptoms (e.g., watchdog timeouts, multi-rank `AICPU` faults, or silent accuracy drift), often triggering 2–5 wasted diagnostic turns. A Lean failure pinpoints the exact violated invariant in seconds on CPU, conserving both cluster time and the model's attention budget.
+
+### 5.3 When Lean *Slows* RSI Down (and Honest Scope of Evidence)
+When a formal suite grows unrestrained to 200+ framework-private theorems (as APIE's initial 235-theorem suite did), $c_{\text{proof}}$ spikes because harmless refactors repeatedly break brittle internal lemmas—turning Lean into a net drag. Pruning APIE from `235 → 115 → 29` directly addresses this failure mode.
+
+We note transparently that we have **not** run a controlled 400-Trial randomized A/B campaign with Lean ON versus OFF (which would consume hundreds of NPU-hours). Rather, our acceleration claim rests on (1) the analytical break-even bound ($p_{\text{bug}} > 0.33\%$), (2) measured sub-second/6-second verification latency, and (3) empirical mutation catch rates across APIE and DeepInfer.
+
+---
+
+## 6. Discussion: Knowledge Lean-ification
 
 In autonomous RSI platforms (such as PIE-RSI's plain-text `Recipe KB`), empirical failure signatures and graph-capture safety rules are initially recorded as Markdown documents read by coding agents. However, natural-language rules consume precious model attention and can still be overlooked under long context.
 
@@ -92,6 +121,6 @@ A natural evolution of this work is **knowledge Lean-ification**: whenever a har
 
 ---
 
-## 6. Conclusion
+## 7. Conclusion
 
 Formal verification does not need to cover an entire LLM inference engine to transform autonomous optimization. A disciplined, zero-dependency suite of **~20 cross-framework Lean 4 safety contracts**, paired with AST extraction, strict axiom auditing, and in-memory mutation testing, delivers **sub-second proof checks** and **~5–6 second mutation gates** that transfer cleanly across distinct serving engines (APIE and DeepInfer) while keeping coding agents fast and safe.

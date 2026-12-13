@@ -96,6 +96,15 @@ Pruning APIE's formal suite from 235 $\to$ 115 $\to$ \textbf{29} universal theor
 \paragraph{Case Study B: DeepInfer.}
 Integrating \textbf{12} source-linked contracts into DeepInfer (KV alignment, SWA rollback, \texttt{CPManager} multi-stream events, \texttt{copy\_streams.Batch} atomicity, \texttt{parallel\_state} sharding) verified 12/12 theorems and caught \textbf{5/5} source mutations in \textbf{$\sim$6\,s} without altering runtime dependencies.
 
+\section{Does Lean Actually Accelerate RSI?}
+A key practical question is whether Lean speeds up or slows down autonomous RSI. Let $T_{\text{lean}}$ be local verification time ($0.55\text{--}6\,\text{s}$), $T_{\text{hw}}$ be one hardware Verifier cycle (deploy, warmup, multi-wave bench, and crash triage; typically $20\text{--}45\,\text{min} = 1200\text{--}2700\,\text{s}$), $p_{\text{bug}}$ be the rate of safety-boundary bugs per Trial, and $c_{\text{proof}}$ be amortized proof-maintenance overhead on benign refactors. The expected wall-clock savings per Trial are:
+\begin{equation}
+\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}} + c_{\text{proof}}).
+\end{equation}
+For ~20 universal boundaries, benign kernel/graph edits leave invariants untouched ($c_{\text{proof}} \approx 0$) and $T_{\text{lean}} \le 6\,\text{s}$. At $T_{\text{hw}} = 1800\,\text{s}$, the break-even rate is $p_{\text{bug}} > 6/1800 \approx \mathbf{0.33\%}$---catching \emph{one} catastrophic bug every 300 Trials already nets positive speedup. At $p_{\text{bug}} = 5\%$, savings reach $\sim$9--10\,h of cluster time over a 400-Trial campaign, plus faster agent convergence via exact CPU diagnostics instead of opaque multi-rank hardware hangs.
+
+Conversely, unrestrained suites (e.g., APIE's original 235 theorems) inflate $c_{\text{proof}}$ and \emph{slow} RSI down---motivating our 20--25 theorem cap. We explicitly note that we have not run a randomized 400-Trial Lean-ON vs.\ Lean-OFF A/B study; our acceleration argument is grounded in the analytical break-even bound, measured verification latency, and mutation catch rates.
+
 \section{Discussion: Knowledge Lean-ification}
 Empirical RSI knowledge bases (e.g., plain-text Recipe KBs) initially store hard-won lessons---graph-capture safety, alignment rules, recurring multi-stream hazards---as Markdown prose. Because prose consumes agent attention and relies on voluntary compliance, we advocate \emph{knowledge Lean-ification}: progressively promoting repeatedly validated hard constraints from Markdown into machine-checked Lean~4 contracts within the 20--25 theorem budget.
 

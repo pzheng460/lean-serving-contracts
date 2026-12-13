@@ -74,6 +74,20 @@ All 20 theorems live in [`formal/ServingSafety.lean`](formal/ServingSafety.lean)
 
 ---
 
+## Does Lean Actually Accelerate RSI?
+
+**Yes — if and only if the suite is restrained (~20–25 universal invariants, <10s feedback).**
+
+For an RSI Trial with hardware Verifier cycle $T_{\text{hw}} \approx 30\text{ min}$ ($1800\text{ s}$), local Lean check $T_{\text{lean}} \le 6\text{ s}$, safety-bug rate $p_{\text{bug}}$, and proof-maintenance overhead $c_{\text{proof}}$:
+
+$$\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}} + c_{\text{proof}})$$
+
+- **Break-even point ($c_{\text{proof}} \approx 0$):** $p_{\text{bug}} > 6 / 1800 \approx \mathbf{0.33\%}$ — catching **just 1 catastrophic bug per 300 Trials** already pays for itself.
+- **Why unrestrained Lean slows RSI down:** 200+ brittle framework-private theorems inflate $c_{\text{proof}}$ on benign refactors (which is why we pruned APIE from `235 → 115 → 29`).
+- **Honest scope:** We have not run a randomized 400-Trial Lean-ON vs. Lean-OFF cluster A/B; the claim rests on the break-even model, measured 0.55–6s verification latency, and mutation catch rates. See Section 5 of [paper/paper.md](paper/paper.md) for details.
+
+---
+
 ## Repository Layout
 
 ```text
