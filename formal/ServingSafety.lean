@@ -2,8 +2,8 @@
 # ServingSafety: 20 Cross-Framework Universal Safety Contracts for LLM Serving
 
 Zero-dependency Lean 4 formalization of the ~20 framework-agnostic safety
-boundaries shared across modern LLM inference engines (APIE, DeepInfer, vLLM,
-SGLang):
+boundaries shared across modern LLM inference engines (vLLM, SGLang, DeepInfer,
+and production NPU/GPU serving runtimes):
 
   I.   KV Paging, Alignment & Lifecycle (6 theorems)
   II.  Multi-Stream Event Sync & Async P/D Handoff (6 theorems)

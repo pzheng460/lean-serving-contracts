@@ -16,7 +16,7 @@
 \begin{abstract}
 Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines---iteratively optimizing kernels, graph capture, schedulers, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle bugs in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent corruption, memory leaks, or device hangs that conventional unit tests routinely miss. Conversely, full-engine formal verification is too slow and brittle for fast RSI loops.
 
-We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{20 cross-framework universal safety contracts} in pure, zero-dependency Lean~4 (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and AST extraction with in-memory negative-control mutation testing. Our standalone 20-theorem suite verifies in \textbf{0.55\,s} and catches \textbf{10/10} deliberate mutations in \textbf{5.14\,s}. Across two distinct production serving engines---\textbf{APIE} (Ascend NPU, pruned from 235 to 29 universal contracts) and \textbf{DeepInfer} (12 source-linked contracts catching 5/5 mutations in $\sim$6\,s)---we show that restrained formal verification accelerates rather than slows autonomous systems optimization.
+We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{20 cross-framework universal safety contracts} in pure, zero-dependency Lean~4 (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and AST extraction with in-memory negative-control mutation testing. Our standalone 20-theorem suite verifies in \textbf{0.55\,s} and catches \textbf{10/10} deliberate mutations in \textbf{5.14\,s}. Across two distinct production serving engines---a \textbf{production Ascend NPU engine} (pruned from 235 to 29 universal contracts) and \textbf{DeepInfer} (12 source-linked contracts catching 5/5 mutations in $\sim$6\,s)---we show that restrained formal verification accelerates rather than slows autonomous systems optimization.
 \end{abstract}
 
 \section{Motivation}
@@ -32,7 +32,7 @@ Inference engines combine two distinct classes of logic:
 \end{enumerate}
 
 \section{The 20 Universal Safety Contracts}
-Table~\ref{tab:contracts} summarizes the 20 zero-dependency Lean~4 theorems in \texttt{formal/ServingSafety.lean}, grouped into four universal failure classes shared across APIE, DeepInfer, vLLM, and SGLang.
+Table~\ref{tab:contracts} summarizes the 20 zero-dependency Lean~4 theorems in \texttt{formal/ServingSafety.lean}, grouped into four universal failure classes shared across vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes.
 
 \begin{table}[t]
 \centering
@@ -79,7 +79,7 @@ TTFT \& Arch & \texttt{spec\_residual\_conservation} & Distribution drift \\
 \textbf{Target} & \textbf{Theorems} & \textbf{Verify Time} & \textbf{Mutations Caught} \\
 \midrule
 Standalone Suite & 20 & 0.55\,s (5.14\,s mut.) & 10 / 10 \\
-APIE (Ascend NPU) & 29 (from 235) & $\sim$6--15\,s & 14+3+15 / 32 \\
+Production NPU Engine & 29 (from 235) & $\sim$6--15\,s & 14+3+15 / 32 \\
 DeepInfer (GPU) & 12 & $\sim$6\,s & 5 / 5 \\
 \bottomrule
 \end{tabular}
@@ -90,8 +90,8 @@ DeepInfer (GPU) & 12 & $\sim$6\,s & 5 / 5 \\
 \paragraph{Standalone Suite.}
 On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 20 theorems compile and pass axiom auditing in \textbf{0.55\,s}. Running all 10 in-memory negative-control mutations completes in \textbf{5.14\,s} with \textbf{10/10} bugs caught.
 
-\paragraph{Case Study A: APIE.}
-Pruning APIE's formal suite from 235 $\to$ 115 $\to$ \textbf{29} universal theorems retained all runtime C-codegen (\texttt{dispatch.inc}, \texttt{token\_pages.c}) while rejecting \textbf{14/14} production source mutations, \textbf{3/3} compiled policy mutations, and \textbf{15/15} plugin boundary mutations, with 24/24 coverage unit tests passing in $<1$\,s.
+\paragraph{Case Study A: Production Ascend NPU Engine.}
+Pruning our production NPU engine's formal suite from 235 $\to$ 115 $\to$ \textbf{29} universal theorems retained all runtime C-codegen (\texttt{dispatch.inc}, \texttt{token\_pages.c}) while rejecting \textbf{14/14} production source mutations, \textbf{3/3} compiled policy mutations, and \textbf{15/15} plugin boundary mutations, with 24/24 coverage unit tests passing in $<1$\,s.
 
 \paragraph{Case Study B: DeepInfer.}
 Integrating \textbf{12} source-linked contracts into DeepInfer (KV alignment, SWA rollback, \texttt{CPManager} multi-stream events, \texttt{copy\_streams.Batch} atomicity, \texttt{parallel\_state} sharding) verified 12/12 theorems and caught \textbf{5/5} source mutations in \textbf{$\sim$6\,s} without altering runtime dependencies.
@@ -103,7 +103,7 @@ A key practical question is whether Lean speeds up or slows down autonomous RSI.
 \end{equation}
 For ~20 universal boundaries, benign kernel/graph edits leave invariants untouched ($c_{\text{proof}} \approx 0$) and $T_{\text{lean}} \le 6\,\text{s}$. At $T_{\text{hw}} = 1800\,\text{s}$, the break-even rate is $p_{\text{bug}} > 6/1800 \approx \mathbf{0.33\%}$---catching \emph{one} catastrophic bug every 300 Trials already nets positive speedup. At $p_{\text{bug}} = 5\%$, savings reach $\sim$9--10\,h of cluster time over a 400-Trial campaign, plus faster agent convergence via exact CPU diagnostics instead of opaque multi-rank hardware hangs.
 
-Conversely, unrestrained suites (e.g., APIE's original 235 theorems) inflate $c_{\text{proof}}$ and \emph{slow} RSI down---motivating our 20--25 theorem cap. We explicitly note that we have not run a randomized 400-Trial Lean-ON vs.\ Lean-OFF A/B study; our acceleration argument is grounded in the analytical break-even bound, measured verification latency, and mutation catch rates.
+Conversely, unrestrained suites (e.g., an initial 235-theorem production suite) inflate $c_{\text{proof}}$ and \emph{slow} RSI down---motivating our 20--25 theorem cap. We explicitly note that we have not run a randomized 400-Trial Lean-ON vs.\ Lean-OFF A/B study; our acceleration argument is grounded in the analytical break-even bound, measured verification latency, and mutation catch rates.
 
 \section{Discussion: Knowledge Lean-ification}
 Empirical RSI knowledge bases (e.g., plain-text Recipe KBs) initially store hard-won lessons---graph-capture safety, alignment rules, recurring multi-stream hazards---as Markdown prose. Because prose consumes agent attention and relies on voluntary compliance, we advocate \emph{knowledge Lean-ification}: progressively promoting repeatedly validated hard constraints from Markdown into machine-checked Lean~4 contracts within the 20--25 theorem budget.

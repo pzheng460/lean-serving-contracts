@@ -4,7 +4,7 @@
 
 [![Verify Lean 4 Serving Contracts](https://github.com/pzheng460/lean-serving-contracts/actions/workflows/verify.yml/badge.svg)](https://github.com/pzheng460/lean-serving-contracts/actions/workflows/verify.yml)
 
-Modern LLM serving engines (vLLM, SGLang, DeepInfer, APIE) are increasingly optimized by autonomous coding agents (Recursive Self-Improvement, RSI). While agents can iterate on kernels, graphs, and schedulers rapidly, subtle bugs in KV paging, multi-stream synchronization, disaggregated Prefill/Decode (P/D) handoffs, parallel sharding, or speculative decoding cause silent corruption, memory leaks, or device hangs that unit tests routinely miss.
+Modern LLM serving engines (vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes) are increasingly optimized by autonomous coding agents (Recursive Self-Improvement, RSI). While agents can iterate on kernels, graphs, and schedulers rapidly, subtle bugs in KV paging, multi-stream synchronization, disaggregated Prefill/Decode (P/D) handoffs, parallel sharding, or speculative decoding cause silent corruption, memory leaks, or device hangs that unit tests routinely miss.
 
 Full-engine formal verification is too slow and brittle for fast RSI loops. Instead, this repository codifies a **restrained (~20 theorem) universal safety boundary** in pure, zero-dependency Lean 4 (`v4.36.0`) that compiles in **~0.55 seconds** and is validated by **in-memory negative-control mutation testing** (~5.1 seconds for 10 mutations).
 
@@ -70,7 +70,7 @@ All 20 theorems live in [`formal/ServingSafety.lean`](formal/ServingSafety.lean)
 | Engine | Hardware / Stack | Scope Verified | Feedback Time | Negative-Control Mutations |
 | :--- | :--- | :--- | :---: | :---: |
 | **Standalone Suite** (this repo) | Pure Lean 4.36.0 | **20** universal contracts | **0.55s** (5.14s w/ mutations) | **10 / 10** caught |
-| **APIE** | Ascend NPU (Rust + Python + Lean C) | Pruned `235 → 115 → 29` universal contracts | ~6–15s | **14/14** source + **3/3** compiled + **15/15** plugin |
+| **Production NPU Engine** | Ascend NPU (Rust + Python + Lean C) | Pruned `235 → 115 → 29` universal contracts | ~6–15s | **14/14** source + **3/3** compiled + **15/15** plugin |
 | **DeepInfer** | GPU (Python + CUDA/C++) | **12** source-linked contracts (KV, SWA, CPManager, Batch, parallel_state) | **~6s** | **5 / 5** caught |
 
 ---
@@ -84,7 +84,7 @@ For an RSI Trial with hardware Verifier cycle $T_{\text{hw}} \approx 30\text{ mi
 $$\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}} + c_{\text{proof}})$$
 
 - **Break-even point ($c_{\text{proof}} \approx 0$):** $p_{\text{bug}} > 6 / 1800 \approx \mathbf{0.33\%}$ — catching **just 1 catastrophic bug per 300 Trials** already pays for itself.
-- **Why unrestrained Lean slows RSI down:** 200+ brittle framework-private theorems inflate $c_{\text{proof}}$ on benign refactors (which is why we pruned APIE from `235 → 115 → 29`).
+- **Why unrestrained Lean slows RSI down:** 200+ brittle framework-private theorems inflate $c_{\text{proof}}$ on benign refactors (which is why we pruned our production NPU engine suite from `235 → 115 → 29`).
 - **Honest scope:** We have not run a randomized 400-Trial Lean-ON vs. Lean-OFF cluster A/B; the claim rests on the break-even model, measured 0.55–6s verification latency, and mutation catch rates. See Section 5 of [paper/paper.md](paper/paper.md) for details.
 
 ---
