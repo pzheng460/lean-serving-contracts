@@ -65,7 +65,7 @@
 - **`kv_lifecycle_safe`**：物理 KV 页回收必须同时满足 `refCount = 0 ∧ ¬pinned ∧ retirementReceipt = true`；多页分配在第 `k` 页失败时原子回滚前 `k` 页，保证零孤儿页。
 
 ### 3.2 第二类：多流 Event 同步与异步 P/D 交接（6 条）
-- **`cp_enter_waits_pending`、`cp_copy_preserves_order`、`cp_exit_drains_all_outputs`**：进入侧流前必等全部前置 producer event，异步拷贝严格保序（FIFO），退出前排空全部 output event 后主计算流才能恢复——同时防读脏与真机死锁。
+- **`stream_enter_waits_pending`、`stream_copy_preserves_order`、`stream_exit_drains_all_outputs`**：进入侧流前必等全部前置 producer event，异步拷贝严格保序（FIFO），退出前排空全部 output event 后主计算流才能恢复——同时防读脏与真机死锁。
 - **`batch_exception_no_partial_commit`**：异步拷贝 Batch 中只要有一项出错或 stream 不匹配，零半提交。
 - **`stale_receipt_never_changes_state`**：迟到或 generation 不匹配的 P/D 旧回执绝不改写当前活跃请求状态。
 - **`missing_rank_holds_source`**：分布式 P/D KV 传输中，只要任一消费 rank 未读完，源端 KV 必须继续持有。
@@ -96,8 +96,8 @@
 | :-: | :--- | :--- | :--- |
 | 1 | **#32255** (`8e32690869`) | 异步 KV 加载中被 abort 的请求在传输完成前提前释放 KV block，导致 KV 数据写花 | `kv_lifecycle_safe` |
 | 2 | **#33377** (`fbb3cf6981`) | 异步调度 + 请求 abort + 异步 KV 传输叠加，迟到回执触发 KV block double-free | `stale_receipt_never_changes_state`、`kv_lifecycle_safe` |
-| 3 | **#34866** (`59965affbd`) | `_dummy_run` 漏掉 `prepare_inputs_event` 同步，在异步 H2D DMA 仍在读时覆写 pinned buffer | `cp_enter_waits_pending`、`cp_exit_drains_all_outputs` |
-| 4 | **#28430** (`e605e8e323`) | Shared Expert 侧流 overlap 跨流同步协议错误引发竞态 | `cp_enter_waits_pending`、`cp_exit_drains_all_outputs` |
+| 3 | **#34866** (`59965affbd`) | `_dummy_run` 漏掉 `prepare_inputs_event` 同步，在异步 H2D DMA 仍在读时覆写 pinned buffer | `stream_enter_waits_pending`、`stream_exit_drains_all_outputs` |
+| 4 | **#28430** (`e605e8e323`) | Shared Expert 侧流 overlap 跨流同步协议错误引发竞态 | `stream_enter_waits_pending`、`stream_exit_drains_all_outputs` |
 | 5 | **#28951** (`c0c2dd1e0b`) | KV Offload 加载非整块（partial）CPU block 时块边界处理错误 | `align_divisible`、`align_covers`、`align_minimal` |
 | 6 | **#30887** (`b5545d9d5c`) | Triton Attention 核函数在滑窗（SWA）场景下越界读取窗口外 V block | `swa_covers_window_and_rollback` |
 | 7 | **#23829** / **#29845** | 投机解码 `sample_recovered_tokens` 恢复分布竞态 & padded 接受率算错 | `spec_acceptance_bounded`、`spec_residual_conservation` |

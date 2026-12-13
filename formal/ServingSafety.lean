@@ -127,7 +127,7 @@ def enterSideStream (pendingEvents : List Nat) (body : List StreamOp) : List Str
   pendingEvents.map StreamOp.wait ++ body
 
 /-- 7. Every pending producer event is waited on before side-stream execution begins. -/
-theorem cp_enter_waits_pending (pending : List Nat) (body : List StreamOp) (ev : Nat)
+theorem stream_enter_waits_pending (pending : List Nat) (body : List StreamOp) (ev : Nat)
     (h : ev ∈ pending) :
     StreamOp.wait ev ∈ enterSideStream pending body := by
   unfold enterSideStream
@@ -138,7 +138,7 @@ def emitCopies (indices : List Nat) : List StreamOp :=
   indices.map StreamOp.copy
 
 /-- 8. Side-stream async copy emission preserves exact FIFO submission order. -/
-theorem cp_copy_preserves_order (indices : List Nat) :
+theorem stream_copy_preserves_order (indices : List Nat) :
     (emitCopies indices).filterMap (fun op => match op with | .copy i => some i | _ => none) =
       indices := by
   induction indices with
@@ -152,7 +152,7 @@ def exitSideStream (outputEvents : List Nat) (after : List StreamOp) : List Stre
   outputEvents.map StreamOp.wait ++ after
 
 /-- 9. Exiting side stream drains every recorded output event before main stream resumes. -/
-theorem cp_exit_drains_all_outputs (outputs : List Nat) (after : List StreamOp) (ev : Nat)
+theorem stream_exit_drains_all_outputs (outputs : List Nat) (after : List StreamOp) (ev : Nat)
     (h : ev ∈ outputs) :
     StreamOp.wait ev ∈ exitSideStream outputs after := by
   unfold exitSideStream
@@ -375,9 +375,9 @@ theorem contracts_import_unidirectional (tier : Nat → Nat) (edges : List (Nat 
 #print axioms paged_slot_roundtrip
 #print axioms swa_covers_window_and_rollback
 #print axioms kv_lifecycle_safe
-#print axioms cp_enter_waits_pending
-#print axioms cp_copy_preserves_order
-#print axioms cp_exit_drains_all_outputs
+#print axioms stream_enter_waits_pending
+#print axioms stream_copy_preserves_order
+#print axioms stream_exit_drains_all_outputs
 #print axioms batch_exception_no_partial_commit
 #print axioms stale_receipt_never_changes_state
 #print axioms missing_rank_holds_source

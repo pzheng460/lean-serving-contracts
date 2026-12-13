@@ -65,7 +65,7 @@ Across modern LLM inference engines (vLLM, SGLang, and production NPU/GPU runtim
 - **`kv_lifecycle_safe`**: Physical KV page recycling requires `refCount = 0 ∧ ¬pinned ∧ retirementReceipt = true`; multi-page allocation failing at step `k` atomically rolls back all `k` acquired pages, guaranteeing zero orphan pages.
 
 ### 3.2 Part II: Multi-Stream Event Sync & Async P/D Handoff (6 Theorems)
-- **`cp_enter_waits_pending`, `cp_copy_preserves_order`, `cp_exit_drains_all_outputs`**: Side-stream execution (e.g., Context-Parallel KV overlap or async offload) must wait on every pending producer event before reading, preserve FIFO copy order, and drain every recorded output event before the main stream resumes—preventing both stale reads and device hangs.
+- **`stream_enter_waits_pending`, `stream_copy_preserves_order`, `stream_exit_drains_all_outputs`**: Side-stream execution (e.g., Context-Parallel KV overlap or async offload) must wait on every pending producer event before reading, preserve FIFO copy order, and drain every recorded output event before the main stream resumes—preventing both stale reads and device hangs.
 - **`batch_exception_no_partial_commit`**: If any item in an asynchronous copy batch fails or mismatches the expected stream, zero partial writes are committed.
 - **`stale_receipt_never_changes_state`**: Late or mismatched-generation P/D completion receipts leave active request state untouched.
 - **`missing_rank_holds_source`**: In distributed P/D KV transfer, if any consumer rank has not completed reading, the producer holds source KV pages.
@@ -96,8 +96,8 @@ To test whether our 20 universal contracts correspond to **real bugs that escape
 | :-: | :--- | :--- | :--- |
 | 1 | **#32255** (`8e32690869`) | Aborted async KV load freed blocks *before* transfer completion, corrupting KV data | `kv_lifecycle_safe` |
 | 2 | **#33377** (`fbb3cf6981`) | Async scheduling + request abort + async KV transfer caused double-free on late completion | `stale_receipt_never_changes_state`, `kv_lifecycle_safe` |
-| 3 | **#34866** (`59965affbd`) | `_dummy_run` omitted `prepare_inputs_event` sync, overwriting pinned CPU buffers mid-DMA | `cp_enter_waits_pending`, `cp_exit_drains_all_outputs` |
-| 4 | **#28430** (`e605e8e323`) | Incorrect side-stream synchronization during Shared Expert overlap | `cp_enter_waits_pending`, `cp_exit_drains_all_outputs` |
+| 3 | **#34866** (`59965affbd`) | `_dummy_run` omitted `prepare_inputs_event` sync, overwriting pinned CPU buffers mid-DMA | `stream_enter_waits_pending`, `stream_exit_drains_all_outputs` |
+| 4 | **#28430** (`e605e8e323`) | Incorrect side-stream synchronization during Shared Expert overlap | `stream_enter_waits_pending`, `stream_exit_drains_all_outputs` |
 | 5 | **#28951** (`c0c2dd1e0b`) | Partial CPU block boundary bug during KV offloading load | `align_divisible`, `align_covers`, `align_minimal` |
 | 6 | **#30887** (`b5545d9d5c`) | Triton attention kernel read V blocks outside the sliding window boundary | `swa_covers_window_and_rollback` |
 | 7 | **#23829** / **#29845** | Data race in speculative `sample_recovered_tokens` & padded acceptance rate bug | `spec_acceptance_bounded`, `spec_residual_conservation` |

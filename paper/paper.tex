@@ -47,9 +47,9 @@ I. KV Paging & \texttt{align\_\{divisible,covers,minimal\}} & OOB / wasted KV \\
 (6) & \texttt{swa\_covers\_window\_and\_rollback} & Rollback overflow \\
 & \texttt{kv\_lifecycle\_safe} & Use-after-free / leaks \\
 \midrule
-II. Multi-Stream & \texttt{cp\_enter\_waits\_pending} & Stale buffer read \\
-\& P/D Handoff & \texttt{cp\_copy\_preserves\_order} & Async copy reorder \\
-(6) & \texttt{cp\_exit\_drains\_all\_outputs} & Device hang / race \\
+II. Multi-Stream & \texttt{stream\_enter\_waits\_pending} & Stale buffer read \\
+\& P/D Handoff & \texttt{stream\_copy\_preserves\_order} & Async copy reorder \\
+(6) & \texttt{stream\_exit\_drains\_all\_outputs} & Device hang / race \\
 & \texttt{batch\_exception\_no\_partial\_commit} & Partial batch state \\
 & \texttt{stale\_receipt\_never\_changes\_state} & Late receipt clobber \\
 & \texttt{missing\_rank\_holds\_source} & Premature KV free \\

@@ -48,9 +48,9 @@ All 20 theorems live in [`formal/ServingSafety.lean`](formal/ServingSafety.lean)
 | | 4 | `paged_slot_roundtrip` | `(blockId, offset) ↔ slotId` paged addressing is bijective |
 | | 5 | `swa_covers_window_and_rollback` | SWA/rollback budget is `0` when off, covers `window + rollback` when on |
 | | 6 | `kv_lifecycle_safe` | Release requires `refCount = 0 ∧ ¬pinned ∧ receipt`; failed alloc rolls back atomically |
-| **II. Multi-Stream Sync & P/D Handoff** | 7 | `cp_enter_waits_pending` | Entering a side stream waits on every pending producer event |
-| | 8 | `cp_copy_preserves_order` | Side-stream async copy emission preserves FIFO submission order |
-| | 9 | `cp_exit_drains_all_outputs` | Exiting a side stream drains all recorded output events (prevents hangs) |
+| **II. Multi-Stream Sync & P/D Handoff** | 7 | `stream_enter_waits_pending` | Entering a side stream waits on every pending producer event |
+| | 8 | `stream_copy_preserves_order` | Side-stream async copy emission preserves FIFO submission order |
+| | 9 | `stream_exit_drains_all_outputs` | Exiting a side stream drains all recorded output events (prevents hangs) |
 | | 10 | `batch_exception_no_partial_commit` | Any error or stream mismatch in an async copy batch commits `0` items |
 | | 11 | `stale_receipt_never_changes_state` | Late or mismatched-generation P/D receipts leave active state unchanged |
 | | 12 | `missing_rank_holds_source` | Producer holds source KV pages if any consumer rank is unfinished |
@@ -73,7 +73,7 @@ Rather than relying only on synthetic mutations, `formal/check_contracts.py --mu
 | :--- | :--- | :--- |
 | **#32255** (`8e32690869`) | Aborted async KV load freed blocks before transfer completion (KV corruption) | `kv_lifecycle_safe` |
 | **#33377** (`fbb3cf6981`) | Async scheduling + abort + KV transfer double-free on late completion | `stale_receipt_never_changes_state` |
-| **#34866** (`59965affbd`) & **#28430** (`e605e8e323`) | Missing stream/event sync overwriting shared buffers or racing overlap | `cp_enter_waits_pending` / `cp_exit_drains_all_outputs` |
+| **#34866** (`59965affbd`) & **#28430** (`e605e8e323`) | Missing stream/event sync overwriting shared buffers or racing overlap | `stream_enter_waits_pending` / `stream_exit_drains_all_outputs` |
 | **#28951** (`c0c2dd1e0b`) | Partial CPU block alignment bug during KV offload load | `align_covers` / `align_divisible` |
 | **#30887** (`b5545d9d5c`) | Sliding-window attention reading V blocks outside window boundary | `swa_covers_window_and_rollback` |
 | **#23829** / **#29845** | Speculative `sample_recovered_tokens` race & padded acceptance error | `spec_residual_conservation` / `spec_acceptance_bounded` |
