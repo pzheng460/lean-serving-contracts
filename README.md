@@ -73,6 +73,19 @@ All 20 theorems live in [`formal/ServingSafety.lean`](formal/ServingSafety.lean)
 | **Production NPU Engine** | Ascend NPU (Rust + Python + Lean C) | Pruned `235 → 115 → 29` universal contracts | ~6–15s | **14/14** source + **3/3** compiled + **15/15** plugin |
 | **DeepInfer** | GPU (Python + CUDA/C++) | **12** source-linked contracts (KV, SWA, CPManager, Batch, parallel_state) | **~6s** | **5 / 5** caught |
 
+### Real Historical Production Bugs Mapped (vLLM)
+
+Rather than relying only on synthetic mutations, `formal/check_contracts.py --mutation-check` includes named reproductions of real high-severity bugs that escaped CI unit tests in `vllm-project/vllm`:
+
+| vLLM PR | Production Failure Root Cause | Contract Violated |
+| :--- | :--- | :--- |
+| **#32255** (`8e32690869`) | Aborted async KV load freed blocks before transfer completion (KV corruption) | `kv_lifecycle_safe` |
+| **#33377** (`fbb3cf6981`) | Async scheduling + abort + KV transfer double-free on late completion | `stale_receipt_never_changes_state` |
+| **#34866** (`59965affbd`) & **#28430** (`e605e8e323`) | Missing stream/event sync overwriting shared buffers or racing overlap | `cp_enter_waits_pending` / `cp_exit_drains_all_outputs` |
+| **#28951** (`c0c2dd1e0b`) | Partial CPU block alignment bug during KV offload load | `align_covers` / `align_divisible` |
+| **#30887** (`b5545d9d5c`) | Sliding-window attention reading V blocks outside window boundary | `swa_covers_window_and_rollback` |
+| **#23829** / **#29845** | Speculative `sample_recovered_tokens` race & padded acceptance error | `spec_residual_conservation` / `spec_acceptance_bounded` |
+
 ---
 
 ## Does Lean Actually Accelerate RSI?

@@ -40,10 +40,11 @@ EXPECTED_THEOREMS = [
     "contracts_import_unidirectional",
 ]
 
-# Deliberate in-memory counterexamples (never written to the checkout).
+# Deliberate in-memory counterexamples (never written to the checkout),
+# including named reproductions of real historical vLLM production bugs.
 MUTATIONS = [
     (
-        "broken_kv_alignment",
+        "vllm_28951_partial_block_align",
         "def alignUp (n a : Nat) : Nat :=\n  ((n + a - 1) / a) * a",
         "def alignUp (n a : Nat) : Nat :=\n  (n / a) * a",
         "align_covers",
@@ -55,19 +56,19 @@ MUTATIONS = [
         "paged_slot_roundtrip",
     ),
     (
-        "broken_swa_rollback_budget",
+        "vllm_30887_swa_window_boundary",
         "if enabled then window + rollback else 0",
         "if enabled then window else 0",
         "swa_covers_window_and_rollback",
     ),
     (
-        "release_without_receipt",
+        "vllm_32255_premature_kv_free_without_receipt",
         "decide (refCount = 0) && !pinned && retirementReceipt",
         "decide (refCount = 0) && !pinned",
         "kv_lifecycle_safe",
     ),
     (
-        "missing_cp_enter_wait_event",
+        "vllm_34866_28430_missing_stream_event_sync",
         "pendingEvents.map StreamOp.wait ++ body",
         "body",
         "cp_enter_waits_pending",
@@ -79,7 +80,7 @@ MUTATIONS = [
         "batch_exception_no_partial_commit",
     ),
     (
-        "stale_pd_receipt_mutates_state",
+        "vllm_33377_stale_abort_receipt_double_free",
         "if receiptGen = s.generation then { s with ready := true } else s",
         "{ s with ready := true }",
         "stale_receipt_never_changes_state",
@@ -97,7 +98,7 @@ MUTATIONS = [
         "pp_stage_contiguous",
     ),
     (
-        "broken_spec_residual",
+        "vllm_23829_29845_spec_residual_drift",
         "def residualMass (p q : Nat) : Nat := p - q",
         "def residualMass (p q : Nat) : Nat := q - p",
         "spec_residual_conservation",

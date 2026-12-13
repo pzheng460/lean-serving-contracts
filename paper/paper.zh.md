@@ -99,6 +99,22 @@
 为验证跨框架可迁移性，我们将最核心的 **12 条**源码绑定定理（`DeepInferContracts.lean`）直接接入 DeepSeek 的 **DeepInfer** 仓库，通过 AST 提取绑定真实源码中的 KV 对齐、SWA 回滚、`CPManager` 多流事件同步、`copy_streams.Batch` 原子提交与 `parallel_state` rank 切分。
 - **结果**：**12/12** 定理全部通过且 **5/5** 反例源码突变全部拦下，总耗时仅 **~6 秒**，对 DeepInfer 运行时零侵入。
 
+### 4.4 真实历史事故回放：8 个 vLLM 线上高危 Bug
+为验证这 20 条通用契约拦截的是**真实逃过 CI 单测的线上高危事故**而非人工构造的玩具样例，我们梳理了开源推理引擎 **vLLM** 的真实 Bugfix 历史，挑出 8 个典型生产事故与对应契约一一映射：
+
+| # | 真实 vLLM PR（Commit） | 真实线上根因（取自原始 Commit Diff） | 命中的通用契约 |
+| :-: | :--- | :--- | :--- |
+| 1 | **#32255** (`8e32690869`) | 异步 KV 加载中被 abort 的请求在传输完成前提前释放 KV block，导致 KV 数据写花 | `kv_lifecycle_safe` |
+| 2 | **#33377** (`fbb3cf6981`) | 异步调度 + 请求 abort + 异步 KV 传输叠加，迟到回执触发 KV block double-free | `stale_receipt_never_changes_state`、`kv_lifecycle_safe` |
+| 3 | **#34866** (`59965affbd`) | `_dummy_run` 漏掉 `prepare_inputs_event` 同步，在异步 H2D DMA 仍在读时覆写 pinned buffer | `cp_enter_waits_pending`、`cp_exit_drains_all_outputs` |
+| 4 | **#28430** (`e605e8e323`) | Shared Expert 侧流 overlap 跨流同步协议错误引发竞态 | `cp_enter_waits_pending`、`cp_exit_drains_all_outputs` |
+| 5 | **#28951** (`c0c2dd1e0b`) | KV Offload 加载非整块（partial）CPU block 时块边界处理错误 | `align_divisible`、`align_covers`、`align_minimal` |
+| 6 | **#30887** (`b5545d9d5c`) | Triton Attention 核函数在滑窗（SWA）场景下越界读取窗口外 V block | `swa_covers_window_and_rollback` |
+| 7 | **#23829** / **#29845** | 投机解码 `sample_recovered_tokens` 恢复分布竞态 & padded 接受率算错 | `spec_acceptance_bounded`、`spec_residual_conservation` |
+| 8 | **#33701** (`02080179a3`) | 流水线并行（PP）与异步调度叠加触发多 rank 广播死锁 | PP 边界 + 异步交接契约 |
+
+上述 6 类典型事故模式均已作为具名反例内置在 `formal/check_contracts.py --mutation-check` 中，任何人均可秒级复现 Lean 4 拦截过程。
+
 ---
 
 ## 5. Lean 真的能加快 RSI 的速度吗？

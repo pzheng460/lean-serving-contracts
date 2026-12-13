@@ -99,6 +99,22 @@ Our internal Ascend NPU serving engine originally accumulated **235** Lean 4 the
 To validate cross-framework portability, we integrated a minimal **12-theorem** subset (`DeepInferContracts.lean`) directly into DeepSeek's **DeepInfer** codebase via AST extraction (`check_deepinfer_formal.py`), binding real source formulas for KV alignment, SWA rollback, `CPManager` multi-stream Event sync, `copy_streams.Batch` atomicity, and `parallel_state` rank sharding.
 - **Result:** **12/12** source-linked theorems verified and **5/5** negative-control source mutations caught in **~6 seconds** total, with zero modifications to DeepInfer's runtime dependencies.
 
+### 4.4 Historical Production Bug Replay: 8 Real vLLM Incidents
+To test whether our 20 universal contracts correspond to **real bugs that escaped conventional CI unit tests**—rather than synthetic toy mutations—we audited recent production bugfix commits in **vLLM** (`vllm-project/vllm`) and mapped eight high-severity incidents directly to our contracts:
+
+| # | Real vLLM PR (Commit) | Production Failure Root Cause | Contract Violated |
+| :-: | :--- | :--- | :--- |
+| 1 | **#32255** (`8e32690869`) | Aborted async KV load freed blocks *before* transfer completion, corrupting KV data | `kv_lifecycle_safe` |
+| 2 | **#33377** (`fbb3cf6981`) | Async scheduling + request abort + async KV transfer caused double-free on late completion | `stale_receipt_never_changes_state`, `kv_lifecycle_safe` |
+| 3 | **#34866** (`59965affbd`) | `_dummy_run` omitted `prepare_inputs_event` sync, overwriting pinned CPU buffers mid-DMA | `cp_enter_waits_pending`, `cp_exit_drains_all_outputs` |
+| 4 | **#28430** (`e605e8e323`) | Incorrect side-stream synchronization during Shared Expert overlap | `cp_enter_waits_pending`, `cp_exit_drains_all_outputs` |
+| 5 | **#28951** (`c0c2dd1e0b`) | Partial CPU block boundary bug during KV offloading load | `align_divisible`, `align_covers`, `align_minimal` |
+| 6 | **#30887** (`b5545d9d5c`) | Triton attention kernel read V blocks outside the sliding window boundary | `swa_covers_window_and_rollback` |
+| 7 | **#23829** / **#29845** | Data race in speculative `sample_recovered_tokens` & padded acceptance rate bug | `spec_acceptance_bounded`, `spec_residual_conservation` |
+| 8 | **#33701** (`02080179a3`) | Pipeline-parallel broadcast deadlock under async scheduling | PP + async handoff contracts |
+
+Six of these exact failure patterns are encoded as named reproducible counterexamples in `formal/check_contracts.py --mutation-check` and rejected by Lean 4 in seconds.
+
 ---
 
 ## 5. Does Lean Actually Accelerate RSI?

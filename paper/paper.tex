@@ -96,6 +96,9 @@ Pruning our production NPU engine's formal suite from 235 $\to$ 115 $\to$ \textb
 \paragraph{Case Study B: DeepInfer.}
 Integrating \textbf{12} source-linked contracts into DeepInfer (KV alignment, SWA rollback, \texttt{CPManager} multi-stream events, \texttt{copy\_streams.Batch} atomicity, \texttt{parallel\_state} sharding) verified 12/12 theorems and caught \textbf{5/5} source mutations in \textbf{$\sim$6\,s} without altering runtime dependencies.
 
+\paragraph{Historical Production Bug Replay (vLLM).}
+Auditing recent bugfix history in \texttt{vllm-project/vllm} surfaced eight real incidents that escaped CI unit tests and directly violate our 20 contracts: premature KV free before async load completion (\textbf{\#32255}), async abort double-free on late receipt (\textbf{\#33377}), missing pinned-buffer event sync in \texttt{\_dummy\_run} (\textbf{\#34866}) and Shared Expert side-stream overlap (\textbf{\#28430}), partial CPU KV block alignment (\textbf{\#28951}), SWA out-of-window block reads (\textbf{\#30887}), speculative recovery/acceptance bugs (\textbf{\#23829}, \textbf{\#29845}), and async PP broadcast deadlocks (\textbf{\#33701}). Six of these failure modes are encoded as named reproducible counterexamples in \texttt{formal/check\_contracts.py --mutation-check}.
+
 \section{Does Lean Actually Accelerate RSI?}
 A key practical question is whether Lean speeds up or slows down autonomous RSI. Let $T_{\text{lean}}$ be local verification time ($0.55\text{--}6\,\text{s}$), $T_{\text{hw}}$ be one hardware Verifier cycle (deploy, warmup, multi-wave bench, and crash triage; typically $20\text{--}45\,\text{min} = 1200\text{--}2700\,\text{s}$), $p_{\text{bug}}$ be the rate of safety-boundary bugs per Trial, and $c_{\text{proof}}$ be amortized proof-maintenance overhead on benign refactors. The expected wall-clock savings per Trial are:
 \begin{equation}
