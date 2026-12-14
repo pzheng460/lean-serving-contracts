@@ -1,4 +1,4 @@
-# 面向自主 LLM 推理引擎优化的克制式形式化安全边界：20 条跨框架 Lean 4 契约
+# 面向自主 LLM 推理引擎优化的克制式形式化安全边界：17 条跨框架高含金量 Lean 4 契约
 
 **Peter Zheng**  
 *2026 年 12 月*
@@ -9,11 +9,11 @@
 
 越来越多的大语言模型（LLM）推理引擎开始引入自主编程智能体（Coding Agent）执行递归自我改进（Recursive Self-Improvement, RSI）——自动迭代优化算子、静态图捕获、批调度与 Prefill/Decode（P/D）分离流水线。虽然 Agent 写代码极快，但在 KV Cache 分页、多流同步、异步 P/D 交接、分布式并行切分或投机解码中的细微缺陷，往往会引发静默精度漂移、慢速显存泄露或多卡真机死锁；这类问题常规单元测试极难拦截。然而，若直接对整个推理引擎做全量形式化验证，又会因为证明缓慢、与框架私有细节强耦合而拖垮 RSI 的迭代速度。
 
-本文提出一套**克制式形式化边界方法论**：不对整套引擎做全量证明，而是用**零外部依赖的纯 Lean 4（`v4.36.0`）**提炼出 **20 条跨框架通用安全契约**，并通过“两条腿走路”与生产代码衔接——（1）纯离散状态机直接编译成零堆分配纯 C 下沉到热路径执行；（2）硬件与多流路径采用 **AST 源码自动提取 + 内存反例突变测试** 做秒级外部门禁。实测表明，这套 20 定理参考套件在 **0.55 秒**内完成全量验证与公理审计，**~5 秒**内拦截 **10/10** 故意注入的反例突变，并精准覆盖了 **8 个曾逃过 CI 单测的 vLLM 真实线上高危 Bug**；结合墙钟时间盈亏平衡分析，我们证明克制的形式化验证不是 RSI 的拖累，而是能够以秒级开销显著加速自主系统优化的安全底座。
+本文提出一套**克制式形式化边界方法论**：不对整套引擎做全量证明，而是用**零外部依赖的纯 Lean 4（`v4.36.0`）**在唯一真源库 `formal/ServingSafety.lean` 中提炼出 **17 条高含金量跨框架通用安全契约**，并通过“两条腿走路”与生产代码衔接——（1）纯离散状态机直接编译成零堆分配纯 C 下沉到热路径执行；（2）硬件与多流路径采用**可插拔纯 AST 适配层**（`adapters/deepinfer.py`、`adapters/vllm.py`，零引擎私有 `.lean` 证明文件，直接复用共享 `ServingSafety.olean`）配合**内存反例突变测试**做秒级外部门禁。实测表明，这套 17 定理核心套件在 **2.37 秒**内完成全量验证与公理审计，拦截 **13/13** 故意注入的反例突变，对接真实 `DeepInfer`（`0.28 s`，5/5 突变拦截）与 `vLLM v1`（`0.26 s`，5/5 突变拦截）源码均秒级通过，并精准覆盖了 **8 个曾逃过 CI 单测的 vLLM 真实线上高危 Bug**；结合墙钟时间盈亏平衡分析，我们证明克制的形式化验证不是 RSI 的拖累，而是能够以秒级开销显著加速自主系统优化的安全底座。
 
 ---
 
-## 1. 动机：为什么全量验证会拖慢 RSI，而 ~20 条契约能加速它
+## 1. 动机：为什么全量验证会拖慢 RSI，而 ~17 条核心契约能加速它
 
 在自主 RSI 闭环（`Goal → Agent Trial → 独立 Verifier → Hill Sampling`）中，一次多卡 NPU/GPU 死锁或静默 KV 页泄露浪费的集群排查时间，往往远超 Agent 自身的推理 Token 成本。但把重型形式化方法生搬硬套到高速演进的推理引擎上，通常会在三个地方翻车：
 
@@ -22,7 +22,7 @@
 3. **Agent 奖励作弊（Reward Hacking）**：若不设防，Agent 遇到证不出来的定理极易偷塞 `sorry`（`sorryAx`）或自定义 `axiom` 糊弄过关。
 
 因此，我们的核心工程原则是**克制**：
-> **在 RSI 基础设施里用 Lean 4 的目的是加快安全优化的速度。** 将契约规模严格控制在 **20–25 条跨框架通用不变量**，专门守住“一旦出错即卡死、泄露、越界、静默漂移”的底线，把验证压在几秒内，而把易变的调度启发式留在证明边界之外。
+> **在 RSI 基础设施里用 Lean 4 的目的是加快安全优化的速度。** 将契约规模严格控制在 **15–20 条高含金量跨框架通用不变量**，专门守住“一旦出错即卡死、泄露、越界、丢 token、静默漂移”的底线，把静态 import 检查留给普通 linter、把易变的硬件性能启发式留在软知识库，把验证压在几秒内。
 
 ### 1.1 为什么选 Lean 4？（对比单测 / Fuzz / TLA+ / SMT）
 
@@ -32,14 +32,14 @@
 | :--- | :---: | :---: | :---: | :---: |
 | **单测 / Fuzz** | 仅有限抽样（易漏边界 shape/rank） | 无 | 快，但难复现多流并发时序 | Agent 易针对样例过拟合 |
 | **TLA+ / Z3 (SMT)** | 有界检验 / 依赖求解器可判定性 | 否（手写重写易两张皮） | 改写法易触发求解器超时抖动 | 规格与代码漂移风险高 |
-| **Lean 4（零 Mathlib）** | **严格全称数学证明** | **是（纯 C ABI 零依赖下沉）** | **~0.55 秒确定性内核** | **`#print axioms` + 元编程审计 + LLM 掌握度最高** |
+| **Lean 4（零 Mathlib）** | **严格全称数学证明** | **是（纯 C ABI 零依赖下沉）** | **~2.4 秒全量 / ~0.27 秒适配层** | **`#print axioms` + 元编程审计 + LLM 掌握度最高** |
 
-具体而言，这 20 条契约精准拦截了 5 类常规单测很难抓到、一上多卡真机就是半小时级事故的高危问题：
+具体而言，这 17 条契约精准拦截了 5 类常规单测很难抓到、一上多卡真机就是半小时级事故的高危问题：
 1. **多流并发死锁与读脏数据**：侧流漏掉 `wait_event` 或退出前漏排空输出 Event，导致 16+ 卡压测随机 watchdog 卡死。
-2. **KV 越界、写串页与慢速孤儿页泄露**：对齐公式差 1 越界、分配到第 `k` 页 OOM 时未回滚前 `k-1` 页、或未收退役回执就提前复用物理页。
-3. **分布式并行切分错位**：PP 流水线 stage 边界漏层/重层，或交错 CP/DCP 索引不可逆导致多卡互相覆写。
-4. **投机解码静默分布漂移**：拒绝采样残差公式写反，模型照常流畅吐字却悄悄掉精度。
-5. **架构腐化与假证明作弊**：Agent 在底层 `contracts/` 反向导入引擎模块破坏单向解耦，或用 `sorry` / 自定义 `axiom` 绕过门禁——由 `contracts_import_unidirectional` 和 `#print axioms` 秒级拦截。
+2. **KV 越界、前缀缓存跳块/未满块复用与慢速孤儿页泄露**：对齐公式差 1 越界、前缀缓存复用未填满的尾部块、分配到第 `k` 页 OOM 时未回滚前 `k-1` 页、或未收退役回执就提前复用物理页。
+3. **Chunked Prefill 调度超额与重入**：已结束请求被重复塞回 batch，或单步批调度总 token 超出 `max_num_batched_tokens`。
+4. **分布式并行切分错位与 MoE EP 丢 token**：PP 流水线 stage 边界漏层/重层、交错 CP/DCP 索引不可逆，或 MoE All-to-All `dispatch/combine` 超过 expert capacity 或静默丢失 token。
+5. **投机解码静默分布漂移与假证明作弊**：拒绝采样残差公式写反导致静默掉精度，或 Agent 偷塞 `sorry` / 自定义 `axiom` 绕过门禁——由 `#print axioms` 秒级拦截。
 
 ---
 
@@ -54,43 +54,47 @@
 
 ---
 
-## 3. 20 条跨框架通用安全契约
+## 3. 17 条高含金量跨框架通用安全契约
 
-在现代 LLM 推理引擎（vLLM、SGLang 及各类生产 NPU/GPU 运行时）中，反复出现的高危灾难性故障高度集中在 **4 大类共 20 条跨框架通用定理**（零外部依赖实现见 [`formal/ServingSafety.lean`](../formal/ServingSafety.lean)）：
+在现代 LLM 推理引擎（vLLM、SGLang、DeepInfer 及各类生产 NPU/GPU 运行时）中，反复出现的高危灾难性故障高度集中在 **4 大类共 17 条跨框架通用定理**（唯一真源实现见 [`formal/ServingSafety.lean`](../formal/ServingSafety.lean)，零外部依赖）：
 
-### 3.1 第一类：KV 分页、对齐与生命周期（6 条）
-- **`align_divisible`、`align_covers`、`align_minimal`**：向上对齐公式 `((n + a - 1) / a) * a` 必为 `a` 的整数倍、覆盖全部 `n` 字节，且为最小覆盖倍数（零显存浪费）。
+### 3.1 第一类：KV 分页、前缀缓存与生命周期（5 条）
+- **`align_exact`**：向上对齐公式 `((n + a - 1) / a) * a` 同时满足整除 `a`、覆盖 `n`、且为最小覆盖倍数（零显存浪费）。
 - **`paged_slot_roundtrip`**：Paged KV 寻址 `blockId * blockSize + offset` 在 `offset < blockSize` 时严格可逆，杜绝写串块。
 - **`swa_covers_window_and_rollback`**：滑窗（SWA）与投机回滚预算在关闭时为 `0`，开启时严格覆盖 `window + rollback`。
+- **`prefix_cache_contiguous_full`**：前缀缓存命中只允许从第 `0` 块起连续命中完整填满（`numTokens = blockSize`）的块，杜绝跳块复用与未满尾块污染。
 - **`kv_lifecycle_safe`**：物理 KV 页回收必须同时满足 `refCount = 0 ∧ ¬pinned ∧ retirementReceipt = true`；多页分配在第 `k` 页失败时原子回滚前 `k` 页，保证零孤儿页。
 
-### 3.2 第二类：多流 Event 同步与异步 P/D 交接（6 条）
+### 3.2 第二类：调度进度、多流 Event 同步与异步 P/D 交接（7 条）
+- **`chunked_prefill_progress_safe`**：单请求满足 `computed + scheduled ≤ totalTokens`，已结束请求必调度 `0` token，单步批调度总 token 严格不超过 `maxBatchedTokens`。
 - **`stream_enter_waits_pending`、`stream_copy_preserves_order`、`stream_exit_drains_all_outputs`**：进入侧流前必等全部前置 producer event，异步拷贝严格保序（FIFO），退出前排空全部 output event 后主计算流才能恢复——同时防读脏与真机死锁。
 - **`batch_exception_no_partial_commit`**：异步拷贝 Batch 中只要有一项出错或 stream 不匹配，零半提交。
 - **`stale_receipt_never_changes_state`**：迟到或 generation 不匹配的 P/D 旧回执绝不改写当前活跃请求状态。
 - **`missing_rank_holds_source`**：分布式 P/D KV 传输中，只要任一消费 rank 未读完，源端 KV 必须继续持有。
 
-### 3.3 第三类：分布式并行切分（4 条）
+### 3.3 第三类：分布式并行切分与 MoE EP 守恒（4 条）
 - **`world_size_covers_mesh`**：任意合法 `(pp, dp, tp)` 坐标严格落在 `[0, pp·dp·tp)` 内。
 - **`cp_rank_bijective`**：交错 CP/DCP 分片 `(owner, localOffset) ↔ globalPos` 严格双射，唯一归属且可逆。
-- **`pp_stage_contiguous`、`pp_stage_covers_all`**：流水线并行层切分从第 `0` 层开始，相邻阶段无缝衔接（`stageEnd r = stageStart (r + 1)`），覆盖全部 `numLayers` 层，无空洞无重叠。
+- **`pp_partition_exact`**：流水线并行层切分相邻阶段无缝衔接（`stageEnd r = stageStart (r + 1)`），从第 `0` 层开始覆盖全部 `numLayers` 层，无空洞无重叠。
+- **`moe_ep_token_conservation`**：MoE EP All-to-All 分发确保每个 expert 接收量不超过 `capacity`，且 `dispatched + dropped = total` 严格守恒（杜绝静默丢 token 与缓冲越界）。
 
-### 3.4 第四类：投机解码、TTFT 上界与架构隔离（4 条）
-- **`spec_acceptance_bounded`、`spec_residual_conservation`**：投机接受质量 `min(p, q)` 不超过草稿或目标概率，且满足 `min(p, q) + max(0, p - q) = p`，保证拒绝采样与目标模型分布无损等价。
-- **`pd_ttft_bound_and_first_clock_once`**：P/D 分离首 Token 耗时满足关键路径上界 `max(T_D接入, T_P等待 + W·Δ + T_KV传输) + T_D认领 + T_解码 + T_返回`（直接指出 D 端接入成瓶颈时优化 P 端无收益），且首 Token 计时器最多锁存一次。
-- **`contracts_import_unidirectional`**：若每条直接模块导入均遵守分层序，则底层契约模块绝不可能传递依赖上层引擎或 Worker 模块。
+### 3.4 第四类：投机解码无损拒绝采样（1 条）
+- **`spec_lossless_sampling`**：投机接受质量 `min(p, q)` 不超过草稿或目标概率，且满足 `min(p, q) + max(0, p - q) = p`，保证拒绝采样与目标模型分布无损等价。
 
 ---
 
 ## 4. 实证评估
 
-### 4.1 独立 20 定理套件与反例突变测试
+### 4.1 独立 17 定理套件、零重复纯适配层与反例突变测试
 在普通笔记本（Apple Silicon，纯 Lean `v4.36.0`，零 Mathlib）上实测：
-- **全量 20 条定理验证 + 公理审计**：**0.55 秒**（零 `sorryAx`，仅依赖标准内核公理 `propext`、`Classical.choice`、`Quot.sound`）。
-- **10 组内存反例突变测试**：**5.14 秒**，100% 拦截覆盖全部 4 大类的故意破坏（对齐漏加、Paged 槽位截断、SWA 回滚预算漏算、无回执释放页、侧流漏 `wait_event`、Batch 异常半提交、旧 P/D 回执改状态、缺 rank 提前放源、PP 阶段差 1 越界、投机残差写反）。
+- **核心 17 条定理验证 + 公理审计**：**2.37 秒**（零 `sorryAx`，仅依赖标准内核公理 `propext`、`Classical.choice`、`Quot.sound`）。
+- **13 组内存反例突变测试**：**9.64 秒**，100% 拦截覆盖全部 4 大类的故意破坏（对齐漏加、Paged 槽位截断、SWA 回滚预算漏算、前缀缓存复用未满尾块、无回执释放页、Chunked Prefill 重调已结束请求、侧流漏 `wait_event`、Batch 异常半提交、旧 P/D 回执改状态、缺 rank 提前放源、PP 阶段差 1 越界、MoE EP 超容量越界、投机残差写反）。
+- **零重复纯适配层实测（直接复用预编译 `ServingSafety.olean`，零引擎私有 `.lean` 文件）**：
+  - `adapters/deepinfer.py` 对接真实 `deepseek-ai/DeepInfer`：**7/7** 精化绑定 **0.28 秒**通过，**5/5** 生产源码突变 **1.50 秒**全拦。
+  - `adapters/vllm.py` 对接真实 `vllm-project/vllm`（v1 core）：**5/5** 精化绑定 **0.26 秒**通过，**5/5** 生产源码突变 **1.35 秒**全拦。
 
 ### 4.2 真实历史事故回放：8 个 vLLM 线上高危 Bug
-为验证这 20 条通用契约拦截的是**真实逃过 CI 单测的线上高危事故**而非人工构造的玩具样例，我们梳理了开源推理引擎 **vLLM** 的真实 Bugfix 历史，挑出 8 个典型生产事故与对应契约一一映射：
+为验证这 17 条通用契约拦截的是**真实逃过 CI 单测的线上高危事故**而非人工构造的玩具样例，我们梳理了开源推理引擎 **vLLM** 的真实 Bugfix 历史，挑出 8 个典型生产事故与对应契约一一映射：
 
 | # | 真实 vLLM PR（Commit） | 真实线上根因（取自原始 Commit Diff） | 命中的通用契约 |
 | :-: | :--- | :--- | :--- |
@@ -98,10 +102,10 @@
 | 2 | **#33377** (`fbb3cf6981`) | 异步调度 + 请求 abort + 异步 KV 传输叠加，迟到回执触发 KV block double-free | `stale_receipt_never_changes_state`、`kv_lifecycle_safe` |
 | 3 | **#34866** (`59965affbd`) | `_dummy_run` 漏掉 `prepare_inputs_event` 同步，在异步 H2D DMA 仍在读时覆写 pinned buffer | `stream_enter_waits_pending`、`stream_exit_drains_all_outputs` |
 | 4 | **#28430** (`e605e8e323`) | Shared Expert 侧流 overlap 跨流同步协议错误引发竞态 | `stream_enter_waits_pending`、`stream_exit_drains_all_outputs` |
-| 5 | **#28951** (`c0c2dd1e0b`) | KV Offload 加载非整块（partial）CPU block 时块边界处理错误 | `align_divisible`、`align_covers`、`align_minimal` |
+| 5 | **#28951** (`c0c2dd1e0b`) | KV Offload 加载非整块（partial）CPU block 时块边界处理错误 | `align_exact` |
 | 6 | **#30887** (`b5545d9d5c`) | Triton Attention 核函数在滑窗（SWA）场景下越界读取窗口外 V block | `swa_covers_window_and_rollback` |
-| 7 | **#23829** / **#29845** | 投机解码 `sample_recovered_tokens` 恢复分布竞态 & padded 接受率算错 | `spec_acceptance_bounded`、`spec_residual_conservation` |
-| 8 | **#33701** (`02080179a3`) | 流水线并行（PP）与异步调度叠加触发多 rank 广播死锁 | PP 边界 + 异步交接契约 |
+| 7 | **#23829** / **#29845** | 投机解码 `sample_recovered_tokens` 恢复分布竞态 & padded 接受率算错 | `spec_lossless_sampling` |
+| 8 | **#33701** (`02080179a3`) | 流水线并行（PP）与异步调度叠加触发多 rank 广播死锁 | `pp_partition_exact` + 异步交接契约 |
 
 上述 6 类典型事故模式均已作为具名反例内置在 `formal/check_contracts.py --mutation-check` 中，任何人均可秒级复现 Lean 4 拦截过程。
 
@@ -136,14 +140,16 @@ $$\Delta T_{\text{saved}} = p_{\text{bug}} \cdot T_{\text{hw}} - (T_{\text{lean}
 
 ---
 
-## 6. 讨论：知识的逐步 Lean 化
+## 6. 讨论：历史经验分层与选择性 Lean 化
 
-在自主 RSI 平台的纯文本经验库（`Recipe KB`）中，图捕获安全规则、对齐边界和高频故障前提最初往往沉淀在 Markdown 文档里供 Agent 阅读。但自然语言文档既消耗模型注意力，又只能靠 Agent 自觉遵守。
+在自主 RSI 平台的经验库（`Recipe KB`）中，历史经验天然分为两层，绝不能一概塞进 Lean：
+- **软性能启发式**（例如某卡型下的最优 tile 尺寸、图捕获阈值、batch 甜点区间）：属于硬件相关的统计规律，硬写成 Lean 公理反而会锁死过时经验、扼杀 RSI 搜索空间——**违反它会变慢的经验留在软知识库**。
+- **硬正确性安全红线**（例如 KV 对齐、前缀缓存连续性、多流排空、MoE EP token 守恒）：属于跨硬件跨模型的逻辑真理——**违反它会算错/崩溃/踩内存的经验才进 Lean**。
 
-一个自然的演进方向是**知识 Lean 化（Knowledge Lean-ification）**：凡是在 `knowledge/` 中经过多轮实验反复验证的硬约束，都应逐步从自然语言文档升级为可机检的 Lean 4 契约（同时严守 20–25 条总量预算）——**凡是编译器能在 1 秒内强拦截的，就不应指望 Agent 读文档自觉遵守**。
+因此，更健康的演进方向是**选择性知识 Lean 化（Selective Knowledge Lean-ification）**：仅将经过反复验证的*正确性硬红线*从 Markdown 文档升级为可机检的 Lean 4 契约（并严守 15–20 条总量预算）。**凡是编译器能在 1 秒内强拦截的安全红线，就不应指望 Agent 读文档自觉遵守。**
 
 ---
 
 ## 7. 结论
 
-形式化验证不需要覆盖整套 LLM 推理引擎才能改变自主优化的工程范式。一套克制的、零依赖的 **~20 条跨框架 Lean 4 安全契约**，配合 AST 源码提取、严格公理审计与内存反例突变测试，即可提供 **0.55 秒级证明反馈**与 **~5–6 秒级突变门禁**，在多个截然不同的推理框架上顺畅迁移，让 AI Agent 跑得既快又稳。
+形式化验证不需要覆盖整套 LLM 推理引擎，也不需要为每个引擎重写一套定理库。一套克制的、零依赖的 **17 条高含金量跨框架 Lean 4 唯一真源契约**，配合薄 AST 精化适配层（单引擎 `~0.27 秒`）、严格公理审计与内存反例突变测试，即可在 `DeepInfer`、`vLLM` 等不同推理框架上顺畅迁移，让 AI Agent 跑得既快又稳。

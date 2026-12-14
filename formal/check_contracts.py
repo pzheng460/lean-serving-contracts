@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify all 20 universal LLM-serving safety theorems and run in-memory mutation checks."""
+"""Verify all 17 high-signal universal LLM-serving safety theorems and run in-memory mutation checks."""
 
 from __future__ import annotations
 
 import argparse
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -18,12 +19,12 @@ TOOLCHAIN_FILE = FORMAL / "lean-toolchain"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 EXPECTED_THEOREMS = [
-    "align_divisible",
-    "align_covers",
-    "align_minimal",
+    "align_exact",
     "paged_slot_roundtrip",
     "swa_covers_window_and_rollback",
+    "prefix_cache_contiguous_full",
     "kv_lifecycle_safe",
+    "chunked_prefill_progress_safe",
     "stream_enter_waits_pending",
     "stream_copy_preserves_order",
     "stream_exit_drains_all_outputs",
@@ -32,12 +33,9 @@ EXPECTED_THEOREMS = [
     "missing_rank_holds_source",
     "world_size_covers_mesh",
     "cp_rank_bijective",
-    "pp_stage_contiguous",
-    "pp_stage_covers_all",
-    "spec_acceptance_bounded",
-    "spec_residual_conservation",
-    "pd_ttft_bound_and_first_clock_once",
-    "contracts_import_unidirectional",
+    "pp_partition_exact",
+    "moe_ep_token_conservation",
+    "spec_lossless_sampling",
 ]
 
 # Deliberate in-memory counterexamples (never written to the checkout),
@@ -47,7 +45,7 @@ MUTATIONS = [
         "vllm_28951_partial_block_align",
         "def alignUp (n a : Nat) : Nat :=\n  ((n + a - 1) / a) * a",
         "def alignUp (n a : Nat) : Nat :=\n  (n / a) * a",
-        "align_covers",
+        "align_exact",
     ),
     (
         "broken_paged_slot",
@@ -62,10 +60,22 @@ MUTATIONS = [
         "swa_covers_window_and_rollback",
     ),
     (
+        "prefix_cache_reuse_partial_tail_block",
+        "if b.matched && decide (b.numTokens = blockSize) then",
+        "if b.matched then",
+        "prefix_cache_contiguous_full",
+    ),
+    (
         "vllm_32255_premature_kv_free_without_receipt",
         "decide (refCount = 0) && !pinned && retirementReceipt",
         "decide (refCount = 0) && !pinned",
         "kv_lifecycle_safe",
+    ),
+    (
+        "chunked_prefill_reschedule_finished_req",
+        "if r.finished then 0 else min budget (r.totalTokens - r.computedTokens)",
+        "min budget (r.totalTokens - r.computedTokens)",
+        "chunked_prefill_progress_safe",
     ),
     (
         "vllm_34866_28430_missing_stream_event_sync",
@@ -95,15 +105,30 @@ MUTATIONS = [
         "broken_pp_stage_boundary",
         "stageStart numLayers ppSize rank + base + (if rank < extra then 1 else 0)",
         "stageStart numLayers ppSize rank + base",
-        "pp_stage_contiguous",
+        "pp_partition_exact",
+    ),
+    (
+        "moe_ep_silent_token_drop_overflow",
+        "expertCounts.map (fun c => min c capacity)",
+        "expertCounts",
+        "moe_ep_token_conservation",
     ),
     (
         "vllm_23829_29845_spec_residual_drift",
         "def residualMass (p q : Nat) : Nat := p - q",
         "def residualMass (p q : Nat) : Nat := q - p",
-        "spec_residual_conservation",
+        "spec_lossless_sampling",
     ),
 ]
+
+
+def _resolve_lean(explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    for cand in (shutil.which("lean"), str(Path.home() / ".elan" / "bin" / "lean")):
+        if cand and Path(cand).exists():
+            return cand
+    return "lean"
 
 
 def run_lean(lean: str, path: Path) -> subprocess.CompletedProcess[str]:
@@ -176,30 +201,31 @@ def verify_mutations(lean: str) -> float:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lean", default="lean", help="Path to Lean 4 compiler")
+    parser.add_argument("--lean", default=None, help="Path to Lean 4 compiler")
     parser.add_argument(
         "--mutation-check",
         action="store_true",
         help="Run in-memory negative-control mutation tests",
     )
     args = parser.parse_args()
+    lean = _resolve_lean(args.lean)
 
     expected_ver = (
         TOOLCHAIN_FILE.read_text(encoding="utf-8")
         .strip()
         .removeprefix("leanprover/lean4:v")
     )
-    ver_out = subprocess.check_output([args.lean, "--version"], text=True).strip()
+    ver_out = subprocess.check_output([lean, "--version"], text=True).strip()
     if f"version {expected_ver}," not in ver_out:
         print(f"Warning: expected Lean {expected_ver}, running {ver_out}")
 
-    dt_clean = verify_clean(args.lean)
+    dt_clean = verify_clean(lean)
     print(
         f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} universal theorems verified "
         f"(zero sorryAx, standard axioms only) in {dt_clean:.2f}s"
     )
     if args.mutation_check:
-        dt_mut = verify_mutations(args.lean)
+        dt_mut = verify_mutations(lean)
         print(
             f"PASS: {len(MUTATIONS)}/{len(MUTATIONS)} negative-control mutations caught "
             f"in {dt_mut:.2f}s"

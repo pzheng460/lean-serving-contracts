@@ -1,64 +1,63 @@
 /-!
-# ServingSafety: 20 Cross-Framework Universal Safety Contracts for LLM Serving
+# ServingSafety: 17 High-Signal Universal Safety Contracts for LLM Serving
 
-Zero-dependency Lean 4 formalization of the ~20 framework-agnostic safety
+Zero-dependency Lean 4 formalization of the 17 framework-agnostic safety
 boundaries shared across modern LLM inference engines (vLLM, SGLang, DeepInfer,
 and production NPU/GPU serving runtimes):
 
-  I.   KV Paging, Alignment & Lifecycle (6 theorems)
-  II.  Multi-Stream Event Sync & Async P/D Handoff (6 theorems)
-  III. Distributed Parallelism Partitioning (4 theorems)
-  IV.  Speculative Decoding, TTFT Bound & Architecture Isolation (4 theorems)
+  I.   KV Paging, Alignment, Prefix Cache & Lifecycle (5 theorems)
+  II.  Scheduling Progress, Multi-Stream Sync & Async P/D Handoff (7 theorems)
+  III. Distributed Parallelism & MoE EP Token Conservation (4 theorems)
+  IV.  Speculative Decoding Lossless Rejection Sampling (1 theorem)
 
-All proofs use pure Lean 4 (no Mathlib) so CI feedback stays under a few seconds,
+All proofs use pure Lean 4 (no Mathlib) so CI feedback stays under ~2 seconds,
 enabling fast, safe Recursive Self-Improvement (RSI) by coding agents.
+Non-theorem static checks (e.g. import-graph linting) and pure telemetry metrics
+are deliberately excluded so every theorem guards a concrete correctness or
+memory-safety failure mode.
 -/
 
 namespace ServingSafety
 
-/-! ## Part I · KV Paging, Alignment & Lifecycle (6 theorems) -/
+/-! ## Part I · KV Paging, Alignment, Prefix Cache & Lifecycle (5 theorems) -/
 
 /-- Round `n` up to the nearest multiple of `a` (for `a > 0`). -/
 def alignUp (n a : Nat) : Nat :=
   ((n + a - 1) / a) * a
 
-/-- 1. Aligned KV allocation size is always divisible by block/alignment size `a`. -/
-theorem align_divisible (n a : Nat) (_ha : 0 < a) :
-    alignUp n a % a = 0 := by
-  unfold alignUp
-  exact Nat.mul_mod_left ((n + a - 1) / a) a
-
-/-- 2. Aligned KV allocation always covers the requested `n` elements/bytes. -/
-theorem align_covers (n a : Nat) (ha : 0 < a) :
-    n ≤ alignUp n a := by
-  unfold alignUp
-  have hmod := Nat.div_add_mod (n + a - 1) a
-  have hlt := Nat.mod_lt (n + a - 1) ha
-  have hmul : a * ((n + a - 1) / a) = ((n + a - 1) / a) * a := Nat.mul_comm _ _
-  omega
-
-/-- 3. `alignUp` is the minimal multiple of `a` covering `n` (zero wasted pages). -/
-theorem align_minimal (n a m : Nat) (ha : 0 < a) (hcov : n ≤ m) (hdiv : m % a = 0) :
-    alignUp n a ≤ m := by
-  unfold alignUp
-  have hm : m = a * (m / a) := by
-    have := Nat.div_add_mod m a
+/-- 1. Aligned KV allocation is divisible by `a`, covers `n`, and is minimal (zero wasted pages). -/
+theorem align_exact (n a : Nat) (ha : 0 < a) :
+    alignUp n a % a = 0 ∧
+    n ≤ alignUp n a ∧
+    (∀ m : Nat, n ≤ m → m % a = 0 → alignUp n a ≤ m) := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold alignUp
+    exact Nat.mul_mod_left ((n + a - 1) / a) a
+  · unfold alignUp
+    have hmod := Nat.div_add_mod (n + a - 1) a
+    have hlt := Nat.mod_lt (n + a - 1) ha
+    have hmul : a * ((n + a - 1) / a) = ((n + a - 1) / a) * a := Nat.mul_comm _ _
     omega
-  have hle : n + a - 1 < a * (m / a + 1) := by
-    rw [Nat.mul_add, Nat.mul_one]
+  · intro m hcov hdiv
+    unfold alignUp
+    have hm : m = a * (m / a) := by
+      have := Nat.div_add_mod m a
+      omega
+    have hle : n + a - 1 < a * (m / a + 1) := by
+      rw [Nat.mul_add, Nat.mul_one]
+      omega
+    have hdivle : (n + a - 1) / a ≤ m / a := by
+      have := Nat.div_lt_of_lt_mul hle
+      omega
+    have hmul : ((n + a - 1) / a) * a ≤ (m / a) * a := Nat.mul_le_mul_right a hdivle
+    rw [Nat.mul_comm] at hm
     omega
-  have hdivle : (n + a - 1) / a ≤ m / a := by
-    have := Nat.div_lt_of_lt_mul hle
-    omega
-  have hmul : ((n + a - 1) / a) * a ≤ (m / a) * a := Nat.mul_le_mul_right a hdivle
-  rw [Nat.mul_comm] at hm
-  omega
 
 /-- Bijective paged KV physical slot addressing. -/
 def pagedSlot (blockId blockSize offset : Nat) : Nat :=
   blockId * blockSize + offset
 
-/-- 4. Paged KV `(blockId, offset) ↔ slotId` mapping is strictly invertible. -/
+/-- 2. Paged KV `(blockId, offset) ↔ slotId` mapping is strictly invertible. -/
 theorem paged_slot_roundtrip (blockId blockSize offset : Nat) (hoff : offset < blockSize) :
     pagedSlot blockId blockSize offset / blockSize = blockId ∧
     pagedSlot blockId blockSize offset % blockSize = offset := by
@@ -75,11 +74,61 @@ theorem paged_slot_roundtrip (blockId blockSize offset : Nat) (hoff : offset < b
 def swaBudget (enabled : Bool) (window rollback : Nat) : Nat :=
   if enabled then window + rollback else 0
 
-/-- 5. SWA/rollback budget is zero when disabled and covers `window + rollback` when enabled. -/
+/-- 3. SWA/rollback budget is zero when disabled and covers `window + rollback` when enabled. -/
 theorem swa_covers_window_and_rollback (enabled : Bool) (window rollback : Nat) :
     (enabled = false → swaBudget enabled window rollback = 0) ∧
     (enabled = true → window + rollback ≤ swaBudget enabled window rollback) := by
   cases enabled <;> simp [swaBudget]
+
+/-- A prefix-cache block descriptor: whether its hash matched and how many tokens it holds. -/
+structure PrefixBlock where
+  matched : Bool
+  numTokens : Nat
+  deriving DecidableEq
+
+/-- Longest contiguous prefix of fully populated (`numTokens = blockSize`) matched blocks. -/
+def prefixHitCount (blockSize : Nat) : List PrefixBlock → Nat
+  | [] => 0
+  | b :: rest =>
+      if b.matched && decide (b.numTokens = blockSize) then
+        1 + prefixHitCount blockSize rest
+      else
+        0
+
+/-- 4. Prefix-cache reuse never skips a missing/partial parent block and never exceeds full blocks. -/
+theorem prefix_cache_contiguous_full (blockSize : Nat) (blocks : List PrefixBlock) :
+    prefixHitCount blockSize blocks ≤ blocks.length ∧
+    (∀ i : Nat, (hi : i < prefixHitCount blockSize blocks) →
+      ∃ hlen : i < blocks.length,
+        (blocks[i]'hlen).matched = true ∧ (blocks[i]'hlen).numTokens = blockSize) := by
+  induction blocks with
+  | nil =>
+    refine ⟨Nat.le_refl 0, fun i hi => by simp [prefixHitCount] at hi⟩
+  | cons b rest ih =>
+    unfold prefixHitCount
+    by_cases hok : b.matched = true ∧ b.numTokens = blockSize
+    · have hcond : (b.matched && decide (b.numTokens = blockSize)) = true := by
+        simp [hok.1, hok.2]
+      rw [hcond]
+      simp only [ite_true]
+      refine ⟨by have := ih.1; simp; omega, ?_⟩
+      intro i hi
+      cases i with
+      | zero =>
+        exact ⟨Nat.zero_lt_succ _, hok.1, hok.2⟩
+      | succ k =>
+        have hk : k < prefixHitCount blockSize rest := by omega
+        obtain ⟨hlen, hm, ht⟩ := ih.2 k hk
+        exact ⟨Nat.succ_lt_succ hlen, hm, ht⟩
+    · have hcond : (b.matched && decide (b.numTokens = blockSize)) = false := by
+        cases hm : b.matched with
+        | false => rfl
+        | true =>
+          have hne : b.numTokens ≠ blockSize := fun h => hok ⟨hm, h⟩
+          simp [hne]
+      rw [hcond]
+      simp only [Bool.false_eq_true, ite_false]
+      refine ⟨Nat.zero_le _, fun i hi => by cases hi⟩
 
 /-- Physical KV page recycle predicate: requires zero refs, unpinned, and retirement receipt. -/
 def canReleasePage (refCount : Nat) (pinned retirementReceipt : Bool) : Bool :=
@@ -91,7 +140,7 @@ def allocPages (acquired : Nat) : List Bool → Nat
   | true :: rest => allocPages (acquired + 1) rest
   | false :: _ => 0
 
-/-- 6. Page release requires zero refs + unpinned + receipt; failed alloc leaves zero orphan pages. -/
+/-- 5. Page release requires zero refs + unpinned + receipt; failed alloc leaves zero orphan pages. -/
 theorem kv_lifecycle_safe (refCount : Nat) (pinned receipt : Bool)
     (acquired : Nat) (plan : List Bool) :
     (canReleasePage refCount pinned receipt = true →
@@ -114,7 +163,48 @@ theorem kv_lifecycle_safe (refCount : Nat) (pinned receipt : Bool)
         | inl h => cases h
         | inr h => exact ih (acquired + 1) h
 
-/-! ## Part II · Multi-Stream Event Sync & Async P/D Handoff (6 theorems) -/
+/-! ## Part II · Scheduling Progress, Multi-Stream Sync & Async P/D Handoff (7 theorems) -/
+
+/-- Per-request chunked-prefill progress state. -/
+structure ReqProgress where
+  totalTokens : Nat
+  computedTokens : Nat
+  finished : Bool
+  deriving DecidableEq
+
+/-- Safe token grant for one request under remaining batch budget. -/
+def scheduleReqTokens (r : ReqProgress) (budget : Nat) : Nat :=
+  if r.finished then 0 else min budget (r.totalTokens - r.computedTokens)
+
+/-- Greedy batch token scheduling across a request queue under `budget`. -/
+def batchScheduledTokens (budget : Nat) : List ReqProgress → Nat
+  | [] => 0
+  | r :: rest =>
+      let take := scheduleReqTokens r budget
+      take + batchScheduledTokens (budget - take) rest
+
+/-- 6. Chunked-prefill scheduling never overruns `totalTokens`, never reschedules finished
+    requests, and never exceeds the per-step `maxBatchedTokens` budget. -/
+theorem chunked_prefill_progress_safe (r : ReqProgress) (budget : Nat) (queue : List ReqProgress)
+    (hinv : r.computedTokens ≤ r.totalTokens) :
+    (r.finished = true → scheduleReqTokens r budget = 0) ∧
+    r.computedTokens + scheduleReqTokens r budget ≤ r.totalTokens ∧
+    batchScheduledTokens budget queue ≤ budget := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hfin
+    simp [scheduleReqTokens, hfin]
+  · unfold scheduleReqTokens
+    cases r.finished <;> simp <;> omega
+  · induction queue generalizing budget with
+    | nil => exact Nat.zero_le budget
+    | cons hd tl ih =>
+      dsimp only [batchScheduledTokens]
+      have htake : scheduleReqTokens hd budget ≤ budget := by
+        unfold scheduleReqTokens
+        cases hd.finished <;> simp
+        exact Nat.min_le_left _ _
+      have hrest := ih (budget - scheduleReqTokens hd budget)
+      omega
 
 inductive StreamOp where
   | record (ev : Nat)
@@ -216,7 +306,7 @@ theorem missing_rank_holds_source (rankDone : List Bool) (hmissing : false ∈ r
     exact ⟨false, hmissing, by decide⟩
   simp [hfalse]
 
-/-! ## Part III · Distributed Parallelism Partitioning (4 theorems) -/
+/-! ## Part III · Distributed Parallelism & MoE EP Token Conservation (4 theorems) -/
 
 /-- Linear global rank index from `(pp, dp, tp)` coordinates. -/
 def meshRank (dpSize tpSize pp dp tp : Nat) : Nat :=
@@ -288,20 +378,20 @@ def stageEnd (numLayers ppSize rank : Nat) : Nat :=
   let extra := numLayers % ppSize
   stageStart numLayers ppSize rank + base + (if rank < extra then 1 else 0)
 
-/-- 15. Adjacent PP stages are strictly contiguous (`stageEnd r = stageStart (r + 1)`). -/
-theorem pp_stage_contiguous (numLayers ppSize rank : Nat) :
-    stageEnd numLayers ppSize rank = stageStart numLayers ppSize (rank + 1) := by
-  dsimp only [stageEnd, stageStart]
-  rw [Nat.add_mul, Nat.one_mul]
-  split <;> omega
-
-/-- 16. PP stages start at layer `0` and cover all `numLayers` with zero gaps or overlaps. -/
-theorem pp_stage_covers_all (numLayers ppSize : Nat) (hp : 0 < ppSize) :
+/-- 15. PP stages are strictly contiguous, start at layer `0`, and cover all `numLayers`
+    with zero gaps or overlaps. -/
+theorem pp_partition_exact (numLayers ppSize rank : Nat) (hp : 0 < ppSize) :
+    stageEnd numLayers ppSize rank = stageStart numLayers ppSize (rank + 1) ∧
     stageStart numLayers ppSize 0 = 0 ∧
     stageEnd numLayers ppSize (ppSize - 1) = numLayers := by
-  constructor
+  have hcontig : ∀ r : Nat, stageEnd numLayers ppSize r = stageStart numLayers ppSize (r + 1) := by
+    intro r
+    dsimp only [stageEnd, stageStart]
+    rw [Nat.add_mul, Nat.one_mul]
+    split <;> omega
+  refine ⟨hcontig rank, ?_, ?_⟩
   · simp [stageStart]
-  · rw [pp_stage_contiguous]
+  · rw [hcontig (ppSize - 1)]
     have hsub : ppSize - 1 + 1 = ppSize := Nat.sub_add_cancel hp
     rw [hsub]
     dsimp only [stageStart]
@@ -310,84 +400,79 @@ theorem pp_stage_covers_all (numLayers ppSize : Nat) (hp : 0 < ppSize) :
     rw [hmin]
     exact Nat.div_add_mod numLayers ppSize
 
-/-! ## Part IV · Speculative Decoding, TTFT Bound & Architecture Isolation (4 theorems) -/
+/-- Capacity-bounded MoE EP dispatch: each expert receives `min count capacity` tokens,
+    and overflow tokens are explicitly accounted for as dropped. -/
+def epDispatched (capacity : Nat) (expertCounts : List Nat) : List Nat :=
+  expertCounts.map (fun c => min c capacity)
 
-/-- Scaled-integer acceptance probability `min(q, p)` for draft mass `q` and target mass `p`. -/
+def epDropped (capacity : Nat) (expertCounts : List Nat) : List Nat :=
+  expertCounts.map (fun c => c - capacity)
+
+def listSum : List Nat → Nat
+  | [] => 0
+  | x :: xs => x + listSum xs
+
+/-- 16. MoE EP All-to-All token conservation: every expert stays within `capacity`, and
+    `dispatched + dropped = total routed tokens` (zero silent token loss or OOB write). -/
+theorem moe_ep_token_conservation (capacity : Nat) (expertCounts : List Nat) :
+    (∀ d ∈ epDispatched capacity expertCounts, d ≤ capacity) ∧
+    listSum (epDispatched capacity expertCounts) + listSum (epDropped capacity expertCounts) =
+      listSum expertCounts := by
+  induction expertCounts with
+  | nil =>
+    constructor
+    · intro _ h; simp [epDispatched] at h
+    · rfl
+  | cons c rest ih =>
+    constructor
+    · intro d hd
+      simp only [epDispatched, List.map_cons, List.mem_cons] at hd
+      cases hd with
+      | inl heq =>
+        subst heq
+        exact Nat.min_le_right c capacity
+      | inr hmem =>
+        exact ih.1 d hmem
+    · have hih := ih.2
+      unfold epDispatched epDropped at hih ⊢
+      simp only [List.map_cons, listSum]
+      have hsplit : min c capacity + (c - capacity) = c := by omega
+      omega
+
+/-! ## Part IV · Speculative Decoding Lossless Rejection Sampling (1 theorem) -/
+
+/-- Scaled-integer acceptance probability `min(p, q)` for target mass `p` and draft mass `q`. -/
 def acceptedMass (p q : Nat) : Nat := min p q
 
 /-- Unnormalized residual mass `max(0, p - q)` on rejection. -/
 def residualMass (p q : Nat) : Nat := p - q
 
-/-- 17. Speculative acceptance mass never exceeds draft mass `q` or target mass `p`. -/
-theorem spec_acceptance_bounded (p q : Nat) :
-    acceptedMass p q ≤ q ∧ acceptedMass p q ≤ p := by
-  unfold acceptedMass
-  exact ⟨Nat.min_le_right p q, Nat.min_le_left p q⟩
-
-/-- 18. Lossless speculative rejection conservation: `acceptedMass + residualMass = targetMass`. -/
-theorem spec_residual_conservation (p q : Nat) :
+/-- 17. Speculative rejection sampling is lossless: accepted mass never exceeds draft or target
+    mass, and `accepted + residual = target` preserves the exact target distribution. -/
+theorem spec_lossless_sampling (p q : Nat) :
+    acceptedMass p q ≤ q ∧
+    acceptedMass p q ≤ p ∧
     acceptedMass p q + residualMass p q = p := by
   unfold acceptedMass residualMass
   omega
 
-/-- Disaggregated P/D TTFT upper bound model and single-claim first-token clock. -/
-def pdTtft (tDAdmit tPWait workSteps stepDelta tKvTransfer tDClaim tDecode tReturn : Nat) : Nat :=
-  max tDAdmit (tPWait + workSteps * stepDelta + tKvTransfer) + tDClaim + tDecode + tReturn
-
-def recordFirstToken (existing : Option Nat) (now : Nat) : Option Nat :=
-  match existing with
-  | some t => some t
-  | none => some now
-
-/-- 19. P/D TTFT obeys the critical-path bound and first-token clock is latched at most once. -/
-theorem pd_ttft_bound_and_first_clock_once
-    (tDAdmit tPWait workSteps stepDelta tKvTransfer tDClaim tDecode tReturn : Nat)
-    (t0 t1 : Nat) :
-    (tDAdmit + tDClaim + tDecode + tReturn ≤
-      pdTtft tDAdmit tPWait workSteps stepDelta tKvTransfer tDClaim tDecode tReturn) ∧
-    (tPWait + workSteps * stepDelta + tKvTransfer + tDClaim + tDecode + tReturn ≤
-      pdTtft tDAdmit tPWait workSteps stepDelta tKvTransfer tDClaim tDecode tReturn) ∧
-    recordFirstToken (recordFirstToken none t0) t1 = some t0 := by
-  unfold pdTtft recordFirstToken
-  exact ⟨by omega, by omega, rfl⟩
-
-/-- Unidirectional layered architecture: lower-tier contracts cannot import upper-tier engines. -/
-def respectsLayers (tier : Nat → Nat) (edges : List (Nat × Nat)) : Prop :=
-  ∀ e ∈ edges, tier e.2 ≤ tier e.1
-
-inductive Reachable (edges : List (Nat × Nat)) : Nat → Nat → Prop where
-  | edge {a b} : (a, b) ∈ edges → Reachable edges a b
-  | trans {a b c} : Reachable edges a b → Reachable edges b c → Reachable edges a c
-
-/-- 20. If every direct import respects layer tiers, no contract module can transitively depend on an upper tier. -/
-theorem contracts_import_unidirectional (tier : Nat → Nat) (edges : List (Nat × Nat))
-    (h : respectsLayers tier edges) {a b : Nat} (hreach : Reachable edges a b) :
-    tier b ≤ tier a := by
-  induction hreach with
-  | edge hmem => exact h _ hmem
-  | trans _ _ ih1 ih2 => exact Nat.le_trans ih2 ih1
-
-/-! ## Axiom Audit (forbids `sorryAx` and custom axioms) -/
-
-#print axioms align_divisible
-#print axioms align_covers
-#print axioms align_minimal
-#print axioms paged_slot_roundtrip
-#print axioms swa_covers_window_and_rollback
-#print axioms kv_lifecycle_safe
-#print axioms stream_enter_waits_pending
-#print axioms stream_copy_preserves_order
-#print axioms stream_exit_drains_all_outputs
-#print axioms batch_exception_no_partial_commit
-#print axioms stale_receipt_never_changes_state
-#print axioms missing_rank_holds_source
-#print axioms world_size_covers_mesh
-#print axioms cp_rank_bijective
-#print axioms pp_stage_contiguous
-#print axioms pp_stage_covers_all
-#print axioms spec_acceptance_bounded
-#print axioms spec_residual_conservation
-#print axioms pd_ttft_bound_and_first_clock_once
-#print axioms contracts_import_unidirectional
-
 end ServingSafety
+
+/-! ## Mandatory Axiom Audit (Zero `sorryAx`, Zero Custom Axioms) -/
+#print axioms ServingSafety.align_exact
+#print axioms ServingSafety.paged_slot_roundtrip
+#print axioms ServingSafety.swa_covers_window_and_rollback
+#print axioms ServingSafety.prefix_cache_contiguous_full
+#print axioms ServingSafety.kv_lifecycle_safe
+#print axioms ServingSafety.chunked_prefill_progress_safe
+#print axioms ServingSafety.stream_enter_waits_pending
+#print axioms ServingSafety.stream_copy_preserves_order
+#print axioms ServingSafety.stream_exit_drains_all_outputs
+#print axioms ServingSafety.batch_exception_no_partial_commit
+#print axioms ServingSafety.stale_receipt_never_changes_state
+#print axioms ServingSafety.missing_rank_holds_source
+#print axioms ServingSafety.world_size_covers_mesh
+#print axioms ServingSafety.cp_rank_bijective
+#print axioms ServingSafety.pp_partition_exact
+#print axioms ServingSafety.moe_ep_token_conservation
+#print axioms ServingSafety.spec_lossless_sampling

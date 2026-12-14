@@ -5,7 +5,7 @@
 \usepackage{hyperref}
 \usepackage{microtype}
 
-\title{\textbf{Restrained Formal Safety Boundaries for Autonomous LLM Serving Optimization:\\ 20 Cross-Framework Lean 4 Contracts}}
+\title{\textbf{Restrained Formal Safety Boundaries for Autonomous LLM Serving Optimization:\\ 17 Cross-Framework Lean 4 Contracts}}
 \author{Peter Zheng\\
 \texttt{https://github.com/pzheng460/lean-serving-contracts}}
 \date{December 2026}
@@ -16,13 +16,13 @@
 \begin{abstract}
 Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines---iteratively optimizing kernels, graph capture, schedulers, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle bugs in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent corruption, memory leaks, or device hangs that conventional unit tests routinely miss. Conversely, full-engine formal verification is too slow and brittle for fast RSI loops.
 
-We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{20 cross-framework universal safety contracts} in pure, zero-dependency Lean~4 (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and AST extraction with in-memory negative-control mutation testing. Our 20-theorem suite verifies in \textbf{0.55\,s}, catches \textbf{10/10} deliberate mutations in \textbf{$\sim$5\,s}, and directly covers \textbf{8 real historical production bugs} that escaped CI unit tests in \texttt{vllm-project/vllm}, showing that restrained formal verification accelerates rather than slows autonomous systems optimization.
+We propose a \emph{restrained formal-boundary methodology}: isolating \textbf{17 high-signal cross-framework universal safety contracts} in a single zero-dependency Lean~4 library (\texttt{v4.36.0}) coupled to production code via freestanding C lowering and pluggable AST refinement adapters (zero engine-specific \texttt{.lean} files) with in-memory negative-control mutation testing. Our 17-theorem suite verifies in \textbf{2.37\,s}, catches \textbf{13/13} deliberate mutations, verifies real \texttt{DeepInfer} (\textbf{0.28\,s}, 5/5 mutations) and \texttt{vLLM~v1} (\textbf{0.26\,s}, 5/5 mutations) production sources, and directly covers \textbf{8 real historical production bugs} that escaped CI unit tests in \texttt{vllm-project/vllm}, showing that restrained formal verification accelerates rather than slows autonomous systems optimization.
 \end{abstract}
 
 \section{Motivation}
 In an RSI optimization loop (\emph{Goal $\to$ Agent Trial $\to$ Independent Verifier $\to$ Hill Sampling}), a single deadlocked NPU/GPU rank or silent KV-page leak wastes far more cluster time than agent inference tokens. Yet naive full-engine formal verification fails in active serving codebases for three reasons: (1)~heavy proof libraries (e.g., Mathlib) and hundreds of framework-private lemmas push CI turnaround to minutes; (2)~hand-copied models drift from production Python/C++/Rust code; and (3)~coding agents can reward-hack failing proofs using \texttt{sorry} (\texttt{sorryAx}) or custom \texttt{axiom}s.
 
-We adopt a strict \textbf{restraint principle}: cap the contract suite at \textbf{20--25 cross-framework invariants} guarding catastrophic failure modes, keep verification under a few seconds, and leave volatile heuristics outside the proof boundary.
+We adopt a strict \textbf{restraint principle}: cap the contract suite at \textbf{15--20 cross-framework invariants} guarding concrete correctness and memory-safety failures, leave static import linting and volatile performance heuristics outside the proof boundary, and keep verification under a few seconds.
 
 \section{Two-Legged Production Bridging}
 Inference engines combine two distinct classes of logic:
@@ -31,8 +31,8 @@ Inference engines combine two distinct classes of logic:
   \item \textbf{Hardware, multi-stream, and framework-coupled paths}: checked externally by extracting definitions directly from Python/C++/Rust ASTs, auditing every theorem via \texttt{\#print axioms} (forbidding \texttt{sorryAx} and custom axioms), and running \textbf{in-memory negative-control mutation testing}---deliberately breaking production formulas in memory (e.g., \texttt{<} $\to$ \texttt{<=}, omitting \texttt{wait\_event}) and asserting that Lean rejects every mutant.
 \end{enumerate}
 
-\section{The 20 Universal Safety Contracts}
-Table~\ref{tab:contracts} summarizes the 20 zero-dependency Lean~4 theorems in \texttt{formal/ServingSafety.lean}, grouped into four universal failure classes shared across vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes.
+\section{The 17 High-Signal Universal Safety Contracts}
+Table~\ref{tab:contracts} summarizes the 17 zero-dependency Lean~4 theorems in \texttt{formal/ServingSafety.lean}, grouped into four universal failure classes shared across vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes.
 
 \begin{table}[t]
 \centering
@@ -40,41 +40,42 @@ Table~\ref{tab:contracts} summarizes the 20 zero-dependency Lean~4 theorems in \
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}lll@{}}
 \toprule
-\textbf{Class} & \textbf{Theorems (20)} & \textbf{Failure Prevented} \\
+\textbf{Class} & \textbf{Theorems (17)} & \textbf{Failure Prevented} \\
 \midrule
-I. KV Paging & \texttt{align\_\{divisible,covers,minimal\}} & OOB / wasted KV \\
-\& Lifecycle & \texttt{paged\_slot\_roundtrip} & Cross-block overwrite \\
-(6) & \texttt{swa\_covers\_window\_and\_rollback} & Rollback overflow \\
+I. KV Paging, & \texttt{align\_exact} & OOB / wasted KV \\
+Prefix Cache & \texttt{paged\_slot\_roundtrip} & Cross-block overwrite \\
+\& Lifecycle & \texttt{swa\_covers\_window\_and\_rollback} & Rollback overflow \\
+(5) & \texttt{prefix\_cache\_contiguous\_full} & Gap / partial-tail reuse \\
 & \texttt{kv\_lifecycle\_safe} & Use-after-free / leaks \\
 \midrule
-II. Multi-Stream & \texttt{stream\_enter\_waits\_pending} & Stale buffer read \\
+II. Scheduling, & \texttt{chunked\_prefill\_progress\_safe} & Budget / finished overrun \\
+Multi-Stream & \texttt{stream\_enter\_waits\_pending} & Stale buffer read \\
 \& P/D Handoff & \texttt{stream\_copy\_preserves\_order} & Async copy reorder \\
-(6) & \texttt{stream\_exit\_drains\_all\_outputs} & Device hang / race \\
+(7) & \texttt{stream\_exit\_drains\_all\_outputs} & Device hang / race \\
 & \texttt{batch\_exception\_no\_partial\_commit} & Partial batch state \\
 & \texttt{stale\_receipt\_never\_changes\_state} & Late receipt clobber \\
 & \texttt{missing\_rank\_holds\_source} & Premature KV free \\
 \midrule
 III. Parallel & \texttt{world\_size\_covers\_mesh} & Rank OOB \\
-Sharding & \texttt{cp\_rank\_bijective} & Shard collision \\
-(4) & \texttt{pp\_stage\_\{contiguous,covers\_all\}} & Layer gap / overlap \\
+\& MoE EP & \texttt{cp\_rank\_bijective} & Shard collision \\
+(4) & \texttt{pp\_partition\_exact} & Layer gap / overlap \\
+& \texttt{moe\_ep\_token\_conservation} & EP capacity OOB / drop \\
 \midrule
-IV. Speculative & \texttt{spec\_acceptance\_bounded} & Invalid accept prob \\
-TTFT \& Arch & \texttt{spec\_residual\_conservation} & Distribution drift \\
-(4) & \texttt{pd\_ttft\_bound\_and\_first\_clock\_once} & TTFT / clock bug \\
-& \texttt{contracts\_import\_unidirectional} & Layer inversion \\
+IV. Speculative & \texttt{spec\_lossless\_sampling} & Distribution drift \\
+(1) & & \\
 \bottomrule
 \end{tabular}
-\caption{The 20 universal cross-framework safety contracts in \texttt{formal/ServingSafety.lean}.}
+\caption{The 17 high-signal universal safety contracts in \texttt{formal/ServingSafety.lean}.}
 \label{tab:contracts}
 \end{table}
 
 \section{Empirical Evaluation}
 
-\paragraph{Verification Latency and Mutation Testing.}
-On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 20 theorems compile and pass axiom auditing in \textbf{0.55\,s}. Running all 10 in-memory negative-control mutations completes in \textbf{$\sim$5\,s} with \textbf{10/10} bugs caught.
+\paragraph{Verification Latency, Pure Adapters, and Mutation Testing.}
+On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 17 core theorems compile and pass axiom auditing in \textbf{2.37\,s}, and all 13 in-memory negative-control mutations are caught in \textbf{9.64\,s}. Reusing the single precompiled \texttt{ServingSafety.olean}, our pure AST adapters verify \texttt{DeepInfer} in \textbf{0.28\,s} (7/7 bindings, 5/5 mutations in 1.50\,s) and \texttt{vLLM~v1} in \textbf{0.26\,s} (5/5 bindings, 5/5 mutations in 1.35\,s) with zero engine-specific \texttt{.lean} files.
 
 \paragraph{Historical Production Bug Replay (vLLM).}
-Auditing recent bugfix history in \texttt{vllm-project/vllm} surfaced eight real incidents that escaped CI unit tests and directly violate our 20 contracts: premature KV free before async load completion (\textbf{\#32255}), async abort double-free on late receipt (\textbf{\#33377}), missing pinned-buffer event sync in \texttt{\_dummy\_run} (\textbf{\#34866}) and Shared Expert side-stream overlap (\textbf{\#28430}), partial CPU KV block alignment (\textbf{\#28951}), SWA out-of-window block reads (\textbf{\#30887}), speculative recovery/acceptance bugs (\textbf{\#23829}, \textbf{\#29845}), and async PP broadcast deadlocks (\textbf{\#33701}). Six of these failure modes are encoded as named reproducible counterexamples in \texttt{formal/check\_contracts.py --mutation-check}.
+Auditing recent bugfix history in \texttt{vllm-project/vllm} surfaced eight real incidents that escaped CI unit tests and directly violate our 17 contracts: premature KV free before async load completion (\textbf{\#32255}), async abort double-free on late receipt (\textbf{\#33377}), missing pinned-buffer event sync in \texttt{\_dummy\_run} (\textbf{\#34866}) and Shared Expert side-stream overlap (\textbf{\#28430}), partial CPU KV block alignment (\textbf{\#28951}), SWA out-of-window block reads (\textbf{\#30887}), speculative recovery/acceptance bugs (\textbf{\#23829}, \textbf{\#29845}), and async PP broadcast deadlocks (\textbf{\#33701}). Six of these failure modes are encoded as named reproducible counterexamples in \texttt{formal/check\_contracts.py --mutation-check}.
 
 \section{Does Lean Actually Accelerate RSI?}
 A key practical question is whether Lean speeds up or slows down autonomous RSI. Let $T_{\text{lean}}$ be local verification time ($0.55\text{--}6\,\text{s}$), $T_{\text{hw}}$ be one hardware Verifier cycle (deploy, warmup, multi-wave bench, and crash triage; typically $20\text{--}45\,\text{min} = 1200\text{--}2700\,\text{s}$), $p_{\text{bug}}$ be the rate of safety-boundary bugs per Trial, and $c_{\text{proof}}$ be amortized proof-maintenance overhead on benign refactors. The expected wall-clock savings per Trial are:
@@ -89,6 +90,6 @@ Conversely, unrestrained suites (e.g., an initial 235-theorem production suite) 
 Empirical RSI knowledge bases (e.g., plain-text Recipe KBs) initially store hard-won lessons---graph-capture safety, alignment rules, recurring multi-stream hazards---as Markdown prose. Because prose consumes agent attention and relies on voluntary compliance, we advocate \emph{knowledge Lean-ification}: progressively promoting repeatedly validated hard constraints from Markdown into machine-checked Lean~4 contracts within the 20--25 theorem budget.
 
 \section{Conclusion}
-A restrained, zero-dependency suite of 20 universal Lean~4 safety contracts---coupled with AST extraction, strict axiom auditing, and in-memory mutation testing---provides sub-second verification and $\sim$5--6\,s mutation gates that transfer cleanly across LLM serving engines and accelerate autonomous RSI.
+A single, zero-dependency library of 17 high-signal universal Lean~4 safety contracts---coupled with thin AST refinement adapters ($\sim$0.27\,s per engine), strict axiom auditing, and in-memory mutation testing---transfers cleanly across distinct LLM serving engines and accelerates autonomous RSI.
 
 \end{document}

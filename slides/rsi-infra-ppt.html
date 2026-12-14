@@ -1,0 +1,1878 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RSI Infra · APIE &amp; PIE-RSI</title>
+<style>
+  :root {
+    --bg-outer: #e5e7eb;
+    --bg-slide: #fafafa;
+    --bg-surface: #ffffff;
+    --bg-tint: #f3f4f6;
+    --ink: #111827;
+    --ink-2: #374151;
+    --ink-3: #6b7280;
+    --line: #d1d5db;
+    --line-soft: #e5e7eb;
+    --blue: #1e40af;
+    --blue-bg: #eff6ff;
+    --red: #b91c1c;
+    --red-bg: #fef2f2;
+    --green: #15803d;
+    --green-bg: #f0fdf4;
+    --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+    --font-mono: "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, monospace;
+    --font-math: "Cambria Math", "STIX Two Math", Georgia, "Times New Roman", serif;
+  }
+
+  [data-theme="dark"] {
+    --bg-outer: #090d14;
+    --bg-slide: #111622;
+    --bg-surface: #171e2e;
+    --bg-tint: #1d2638;
+    --ink: #f3f4f6;
+    --ink-2: #d1d5db;
+    --ink-3: #9ca3af;
+    --line: #2d3748;
+    --line-soft: #222b3d;
+    --blue: #60a5fa;
+    --blue-bg: rgba(59, 130, 246, 0.14);
+    --red: #f87171;
+    --red-bg: rgba(248, 113, 113, 0.14);
+    --green: #4ade80;
+    --green-bg: rgba(74, 222, 128, 0.12);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg-outer);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+
+  .deck-shell {
+    height: 100vh;
+    width: 100vw;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 18px 52px;
+  }
+
+  .stage {
+    width: 100%;
+    max-width: 1280px;
+    height: 100%;
+    max-height: 720px;
+    aspect-ratio: 16 / 9;
+    background: var(--bg-slide);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Minimal Top Header */
+  .top-bar {
+    height: 40px;
+    padding: 0 36px;
+    border-bottom: 1px solid var(--line-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--ink-3);
+    background: var(--bg-slide);
+    flex-shrink: 0;
+  }
+  .brand {
+    font-family: var(--font-mono);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+  }
+  .nav-tabs { display: flex; gap: 18px; }
+  .nav-tab {
+    background: none;
+    border: none;
+    font-size: 12px;
+    color: var(--ink-3);
+    cursor: pointer;
+    padding: 4px 0;
+    border-bottom: 2px solid transparent;
+    font-family: var(--font-sans);
+  }
+  .nav-tab:hover { color: var(--ink); }
+  .nav-tab.active { color: var(--ink); font-weight: 700; border-bottom-color: var(--blue); }
+
+  .progress-line { height: 2px; background: var(--line-soft); flex-shrink: 0; }
+  .progress-fill { height: 100%; background: var(--blue); transition: width 0.2s ease; }
+
+  /* Slide Canvas */
+  .slides-viewport { flex: 1; position: relative; overflow: hidden; }
+  .slide {
+    position: absolute;
+    inset: 0;
+    padding: 28px 44px 18px;
+    display: none;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .slide.active { display: flex; }
+
+  /* Slide Title Block */
+  .slide-head { margin-bottom: 20px; flex-shrink: 0; }
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--blue);
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  h1.title {
+    font-size: clamp(25px, 2.4vw, 33px);
+    font-weight: 750;
+    line-height: 1.22;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .sub {
+    margin-top: 6px;
+    font-size: 15px;
+    color: var(--ink-2);
+    line-height: 1.5;
+  }
+
+  /* Main Content Area */
+  .body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 18px;
+    min-height: 0;
+  }
+
+  .cols-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+  .cols-2-wide { display: grid; grid-template-columns: 1.18fr 0.82fr; gap: 28px; align-items: start; }
+  .cols-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; align-items: start; }
+  .cols-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; align-items: start; }
+
+  /* Clean Ruled Blocks (Replaces AI rounded-card spam) */
+  .block {
+    border-top: 2px solid var(--ink);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .block.blue { border-top-color: var(--blue); }
+  .block.red { border-top-color: var(--red); }
+  .block.muted { border-top-color: var(--line); }
+
+  .block h3 {
+    font-size: 17px;
+    font-weight: 750;
+    color: var(--ink);
+    line-height: 1.3;
+  }
+  .block p {
+    font-size: 14.2px;
+    color: var(--ink-2);
+    line-height: 1.55;
+  }
+
+  /* Soft Flat Panel (Used sparingly for contrast) */
+  .panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .panel h3 { font-size: 16px; font-weight: 750; color: var(--ink); }
+
+  /* Lists */
+  ul.list { list-style: none; display: flex; flex-direction: column; gap: 9px; }
+  ul.list li {
+    font-size: 14.3px;
+    line-height: 1.52;
+    color: var(--ink-2);
+    padding-left: 14px;
+    position: relative;
+  }
+  ul.list li::before {
+    content: "–";
+    position: absolute;
+    left: 0;
+    top: 0;
+    color: var(--ink-3);
+    font-weight: 700;
+  }
+  ul.list li strong { color: var(--ink); font-weight: 700; }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    color: var(--blue);
+  }
+  .warn { color: var(--red); font-weight: 700; }
+  .ok { color: var(--green); font-weight: 700; }
+
+  /* Math Formula Block */
+  .math-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-soft);
+    border-left: 3px solid var(--blue);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .math-title { font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
+  .math-eq {
+    font-family: var(--font-math);
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .math-eq sub { font-size: 0.65em; font-family: var(--font-sans); color: var(--ink-2); }
+  .frac { display: inline-flex; flex-direction: column; align-items: center; line-height: 1.1; margin: 0 2px; }
+  .frac .n { border-bottom: 1.4px solid var(--ink); padding: 0 4px 2px; font-size: 0.88em; }
+  .frac .d { padding: 2px 4px 0; font-size: 0.88em; }
+  .math-note { font-size: 12.5px; color: var(--ink-3); }
+
+  /* Key Metric Strip */
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 0;
+    gap: 16px;
+  }
+  .metric .num { font-family: var(--font-mono); font-size: 22px; font-weight: 800; color: var(--ink); }
+  .metric .num.red { color: var(--red); }
+  .metric .num.blue { color: var(--blue); }
+  .metric .lbl { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+
+  /* Clean Table */
+  table.tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.4px;
+    background: var(--bg-surface);
+    border-top: 2px solid var(--ink);
+    border-bottom: 1px solid var(--line);
+  }
+  table.tbl th {
+    text-align: left;
+    padding: 9px 12px;
+    background: var(--bg-tint);
+    color: var(--ink);
+    font-weight: 700;
+    border-bottom: 1px solid var(--line);
+  }
+  table.tbl td {
+    padding: 8.5px 12px;
+    color: var(--ink-2);
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: top;
+    line-height: 1.46;
+  }
+  table.tbl tr:last-child td { border-bottom: none; }
+  table.tbl td strong { color: var(--ink); }
+
+  /* Note Strip */
+  .note {
+    padding: 10px 14px;
+    background: var(--bg-tint);
+    border-left: 3px solid var(--ink);
+    font-size: 13.8px;
+    color: var(--ink-2);
+    line-height: 1.5;
+  }
+  .note strong { color: var(--ink); }
+  .note.red { background: var(--red-bg); border-left-color: var(--red); }
+  .note.blue { background: var(--blue-bg); border-left-color: var(--blue); }
+
+  /* Diagram */
+  .diagram {
+    background: #ffffff;
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  [data-theme="dark"] .diagram { background: #f3f4f6; border-color: #374151; }
+  .diagram svg { width: 100%; height: auto; display: block; }
+  .diagram-cap { margin-top: 6px; font-size: 12px; color: #4b5563; }
+
+  /* Footer */
+  .foot {
+    margin-top: 14px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--ink-3);
+    font-family: var(--font-mono);
+    flex-shrink: 0;
+  }
+  .foot .refs { display: flex; gap: 16px; flex-wrap: wrap; }
+
+  /* Cover */
+  .cover-wrap {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 36px;
+    align-items: center;
+  }
+  .cover-h1 {
+    font-size: clamp(44px, 5vw, 60px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.08;
+    color: var(--ink);
+    margin: 10px 0 16px;
+  }
+  .cover-p {
+    font-size: 17px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    max-width: 44ch;
+    margin-bottom: 28px;
+  }
+  .toc-list {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px 24px;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+  .toc-item { font-size: 13.5px; color: var(--ink-2); }
+  .toc-item span { font-family: var(--font-mono); color: var(--blue); font-weight: 700; margin-right: 6px; }
+
+  /* Step bar (Slide 12) */
+  .step-bar {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    border: 1px solid var(--line);
+    background: var(--bg-surface);
+  }
+  .step-cell {
+    padding: 11px 14px;
+    border-right: 1px solid var(--line-soft);
+  }
+  .step-cell:last-child { border-right: none; background: var(--bg-tint); }
+  .step-cell .k { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+  .step-cell .t { font-size: 13.5px; font-weight: 750; color: var(--ink); margin-top: 2px; }
+  .step-cell .d { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+
+  /* Controls */
+  .controls {
+    position: fixed;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    background: var(--bg-surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+    z-index: 50;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .cbtn {
+    border: 1px solid var(--line-soft);
+    background: var(--bg-tint);
+    color: var(--ink);
+    border-radius: 4px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    cursor: pointer;
+  }
+  .cbtn:hover { border-color: var(--blue); color: var(--blue); }
+  .ccnt { padding: 0 6px; font-weight: 700; min-width: 54px; text-align: center; }
+
+  /* Overview */
+  .ov-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(17, 24, 39, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    padding: 28px;
+  }
+  .ov-modal.open { display: flex; }
+  .ov-panel {
+    width: 100%;
+    max-width: 1080px;
+    max-height: 84vh;
+    background: var(--bg-slide);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 20px 24px;
+    overflow-y: auto;
+  }
+  .ov-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; }
+  .ov-item {
+    background: var(--bg-surface);
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    padding: 10px 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ov-item:hover, .ov-item.current { border-color: var(--blue); }
+  .ov-item .m { font-family: var(--font-mono); font-size: 11px; color: var(--blue); font-weight: 700; }
+  .ov-item .t { font-size: 13px; font-weight: 700; color: var(--ink); margin-top: 3px; line-height: 1.35; }
+
+  @media (max-width: 960px) {
+    .cols-2, .cols-2-wide, .cols-3, .cols-4, .metrics, .step-bar, .cover-wrap { grid-template-columns: 1fr; }
+    .nav-tabs { display: none; }
+    .stage { aspect-ratio: auto; max-height: none; }
+  }
+  @media print {
+    @page { size: 338mm 190mm; margin: 0; }
+    html, body { overflow: visible; background: #fff; }
+    .deck-shell { padding: 0; display: block; height: auto; width: auto; }
+    .stage { max-width: none; max-height: none; aspect-ratio: auto; border: none; border-radius: 0; box-shadow: none; overflow: visible; }
+    .top-bar, .progress-line, .controls, .ov-modal { display: none !important; }
+    .slide { position: static; display: flex !important; height: 190mm; width: 338mm; page-break-after: always; padding: 12mm 16mm; overflow: hidden; }
+  }
+</style>
+</head>
+<body>
+
+<div class="deck-shell">
+  <div class="stage">
+    <div class="top-bar">
+      <div class="brand">RSI INFRA · APIE &amp; PIE-RSI</div>
+      <div class="nav-tabs" id="navTabs">
+        <button class="nav-tab" data-jump="1">全景与底座</button>
+        <button class="nav-tab" data-jump="3">Goal &amp; Verifier</button>
+        <button class="nav-tab" data-jump="8">论文 / KB / Skills</button>
+        <button class="nav-tab" data-jump="11">Lean 与验证</button>
+        <button class="nav-tab" data-jump="13">协同 &amp; 质量</button>
+        <button class="nav-tab" data-jump="16">人与模型</button>
+      </div>
+      <div style="width:1px;"></div>
+    </div>
+    <div class="progress-line"><div class="progress-fill" id="progressFill"></div></div>
+
+    <div class="slides-viewport">
+
+      <!-- ==================== 01 · COVER ==================== -->
+      <section class="slide active" data-chapter="0" data-title="封面 · RSI Infra">
+        <div class="cover-wrap">
+          <div>
+            <div class="eyebrow">APIE × PIE-RSI</div>
+            <h1 class="cover-h1">RSI Infra</h1>
+            <div class="toc-list" style="margin-top:26px;">
+              <div class="toc-item"><span>01–03</span>Goal、Verifier 与监控</div>
+              <div class="toc-item"><span>04–05</span>论文、知识库与 Skill 工具箱</div>
+              <div class="toc-item"><span>06–07</span>Lean 衔接与验证边界</div>
+              <div class="toc-item"><span>08–12</span>协同、合并、质量与人/模型</div>
+            </div>
+          </div>
+
+          <div class="diagram" style="padding:18px;">
+            <svg viewBox="0 0 440 320" role="img" aria-label="RSI Infra 分层结构">
+              <defs>
+                <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+              </defs>
+              <rect x="16" y="14" width="408" height="48" rx="4" fill="#f3f4f6" stroke="#374151" stroke-width="1.5"/>
+              <text x="220" y="43" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">人（驾驶员）+ 基座模型</text>
+
+              <rect x="16" y="86" width="194" height="58" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.6"/>
+              <text x="113" y="112" text-anchor="middle" font-size="15.5" font-weight="700" fill="#1e3a8a">Goal</text>
+              <text x="113" y="133" text-anchor="middle" font-size="12" fill="#1e40af">数学建模 + Lean</text>
+
+              <rect x="230" y="86" width="194" height="58" rx="4" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="327" y="112" text-anchor="middle" font-size="15.5" font-weight="700" fill="#991b1b">Verifier</text>
+              <text x="327" y="133" text-anchor="middle" font-size="12" fill="#b91c1c">多负载 + 全链路监控</text>
+
+              <rect x="16" y="168" width="408" height="56" rx="4" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+              <text x="220" y="193" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">PIE-RSI 工作台</text>
+              <text x="220" y="213" text-anchor="middle" font-size="12" fill="#4b5563">论文 · Recipe KB · Skills · Hill Sampling</text>
+
+              <rect x="16" y="248" width="408" height="56" rx="4" fill="#111827" stroke="#111827" stroke-width="1.5"/>
+              <text x="220" y="273" text-anchor="middle" font-size="14.5" font-weight="700" fill="#f9fafb">APIE 推理引擎</text>
+              <text x="220" y="293" text-anchor="middle" font-size="12" fill="#d1d5db">Lean 决策 · Rust 控制面 · Python 执行</text>
+
+              <line x1="220" y1="62" x2="220" y2="82" stroke="#1e40af" stroke-width="1.6" marker-end="url(#ar)"/>
+              <line x1="210" y1="115" x2="226" y2="115" stroke="#1e40af" stroke-width="1.6" marker-end="url(#ar)"/>
+              <line x1="113" y1="144" x2="113" y2="164" stroke="#1e40af" stroke-width="1.6" marker-end="url(#ar)"/>
+              <line x1="327" y1="168" x2="327" y2="148" stroke="#1e40af" stroke-width="1.6" marker-end="url(#ar)"/>
+              <line x1="220" y1="224" x2="220" y2="244" stroke="#1e40af" stroke-width="1.6" marker-end="url(#ar)"/>
+            </svg>
+          </div>
+        </div>
+        <div class="foot">
+          <div class="refs"></div>
+          <div>01 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 02 · ARCHITECTURE PANORAMA ==================== -->
+      <section class="slide" data-chapter="0b" data-title="RSI Infra 系统全景架构图">
+        <div class="slide-head" style="margin-bottom:10px;">
+          <div class="eyebrow">系统全景</div>
+          <h1 class="title">RSI Infra 全景架构图</h1>
+        </div>
+
+        <div class="body" style="gap:0;">
+          <div class="diagram" style="padding:12px 14px;">
+            <svg viewBox="0 0 1120 432" role="img" aria-label="RSI Infra 端到端系统全景架构图">
+              <defs>
+                <marker id="paB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+                <marker id="paR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#b91c1c"/></marker>
+                <marker id="paG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#4b5563"/></marker>
+              </defs>
+
+              <rect x="10" y="6" width="540" height="54" rx="4" fill="#f3f4f6" stroke="#374151" stroke-width="1.5"/>
+              <text x="24" y="29" font-size="14" font-weight="700" fill="#111827">人 · AI Agent 驾驶员（11）</text>
+              <text x="24" y="49" font-size="12.2" fill="#4b5563">打破死循环 · 守架构边界 · 审 KB PR · 修 Goal 假设</text>
+
+              <rect x="570" y="6" width="540" height="54" rx="4" fill="#f3f4f6" stroke="#374151" stroke-width="1.5"/>
+              <text x="584" y="29" font-size="14" font-weight="700" fill="#111827">分级基座模型（12）</text>
+              <text x="584" y="49" font-size="12.2" fill="#4b5563">L1 规划/根因/Lean（旗舰） · L2 编码（主力） · L3 论文初筛（轻量）</text>
+
+              <line x1="280" y1="60" x2="280" y2="80" stroke="#4b5563" stroke-width="1.5" marker-end="url(#paG)"/>
+              <line x1="560" y1="60" x2="560" y2="80" stroke="#1e40af" stroke-width="1.6" marker-end="url(#paB)"/>
+              <line x1="840" y1="60" x2="840" y2="80" stroke="#4b5563" stroke-width="1.5" marker-end="url(#paG)"/>
+
+              <rect x="10" y="84" width="276" height="92" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <rect x="10" y="84" width="276" height="28" rx="4" fill="#374151"/>
+              <text x="22" y="103" font-size="13" font-weight="700" fill="#ffffff">论文采集 &amp; Recipe KB（04）</text>
+              <text x="22" y="134" font-size="12.5" fill="#111827">论文证据卡 + 作业自动提炼</text>
+              <text x="22" y="158" font-size="12.5" fill="#4b5563">PR 门禁 · 纯文本库 · 逐步 Lean 化</text>
+
+              <line x1="148" y1="176" x2="148" y2="196" stroke="#4b5563" stroke-width="1.5" marker-end="url(#paG)"/>
+
+              <rect x="10" y="200" width="276" height="94" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.5"/>
+              <rect x="10" y="200" width="276" height="28" rx="4" fill="#1e40af"/>
+              <text x="22" y="219" font-size="13" font-weight="700" fill="#ffffff">Harness &amp; Skill（05）</text>
+              <text x="22" y="250" font-size="12.5" fill="#1e3a8a" font-weight="700">核心：节约模型宝贵的注意力</text>
+              <text x="22" y="274" font-size="12.5" fill="#374151">诊断 / 改动 / 验收 · INDEX 限读 ≤3 条</text>
+
+              <line x1="286" y1="224" x2="318" y2="224" stroke="#1e40af" stroke-width="1.8" marker-end="url(#paB)"/>
+
+              <rect x="322" y="84" width="468" height="210" rx="4" fill="#fafafa" stroke="#1e40af" stroke-width="1.6" stroke-dasharray="6 3"/>
+              <text x="334" y="103" font-size="12" font-weight="700" fill="#1e40af">PIE-RSI 核心优化闭环</text>
+
+              <rect x="334" y="112" width="444" height="50" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.5"/>
+              <text x="348" y="133" font-size="13.5" font-weight="700" fill="#1e3a8a">Goal 目标契约（01–02）</text>
+              <text x="348" y="152" font-size="12" fill="#1e40af">Roofline / P-D 建模 + Lean 预估 → 冻结 goal_id</text>
+
+              <line x1="556" y1="162" x2="556" y2="176" stroke="#1e40af" stroke-width="1.6" marker-end="url(#paB)"/>
+
+              <rect x="334" y="180" width="444" height="50" rx="4" fill="#ffffff" stroke="#111827" stroke-width="1.5"/>
+              <text x="348" y="201" font-size="13.5" font-weight="700" fill="#111827">受控 Trial · 协同与合并（08–09）</text>
+              <text x="348" y="220" font-size="12" fill="#374151">可拆才并行 · 契约先合 · Merge Queue 重验</text>
+
+              <line x1="556" y1="230" x2="556" y2="244" stroke="#1e40af" stroke-width="1.6" marker-end="url(#paB)"/>
+
+              <rect x="334" y="248" width="444" height="36" rx="4" fill="#111827"/>
+              <text x="556" y="271" text-anchor="middle" font-size="12.5" font-weight="700" fill="#ffffff">Hill Sampling：样本加权 · promoted 晋级 / retained 回退</text>
+
+              <line x1="778" y1="200" x2="820" y2="142" stroke="#1e40af" stroke-width="1.8" marker-end="url(#paB)"/>
+              <line x1="820" y1="266" x2="782" y2="266" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#paR)"/>
+
+              <rect x="824" y="84" width="286" height="96" rx="4" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <rect x="824" y="84" width="286" height="28" rx="4" fill="#b91c1c"/>
+              <text x="836" y="103" font-size="13" font-weight="700" fill="#ffffff">Verifier · 三类负载（03a）</text>
+              <text x="836" y="135" font-size="12.5" fill="#111827">单 Batch · 2×2 多 Batch · AgentX</text>
+              <text x="836" y="160" font-size="12.2" font-weight="700" fill="#b91c1c">延迟 &gt;5% 或 Prefix &gt;3pp 回退</text>
+
+              <line x1="967" y1="180" x2="967" y2="196" stroke="#b91c1c" stroke-width="1.5" marker-end="url(#paR)"/>
+
+              <rect x="824" y="200" width="286" height="94" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <rect x="824" y="200" width="286" height="28" rx="4" fill="#374151"/>
+              <text x="836" y="219" font-size="13" font-weight="700" fill="#ffffff">Infra 全链路监控（03b）</text>
+              <text x="836" y="250" font-size="12.5" fill="#111827">时延 · 副本均衡 · 三级 KV 存储</text>
+              <text x="836" y="274" font-size="12.5" fill="#4b5563">NPU 硬件 · NIC/HCCL · 独立只读</text>
+
+              <line x1="440" y1="294" x2="440" y2="318" stroke="#1e40af" stroke-width="1.6" marker-end="url(#paB)"/>
+              <line x1="680" y1="294" x2="680" y2="318" stroke="#4b5563" stroke-width="1.6" marker-end="url(#paG)"/>
+
+              <rect x="10" y="322" width="540" height="98" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.6"/>
+              <rect x="10" y="322" width="540" height="28" rx="4" fill="#1e40af"/>
+              <text x="24" y="341" font-size="13" font-weight="700" fill="#ffffff">Lean 4 跨框架安全边界（06–07 · ~20 条 · ~6s）</text>
+              <text x="24" y="374" font-size="12.5" fill="#111827">KV 页对齐 · 多流同步 · P/D 交接 · 并行切分 · 投机采样</text>
+              <text x="24" y="400" font-size="12.5" fill="#1e3a8a" font-weight="600">纯状态机编 C 下沉 + 硬件路径 AST 突变门禁</text>
+
+              <rect x="570" y="322" width="540" height="98" rx="4" fill="#111827" stroke="#111827" stroke-width="1.6"/>
+              <text x="584" y="348" font-size="13.5" font-weight="700" fill="#ffffff">代码质量 &amp; 推理引擎底座（10 · APIE）</text>
+              <text x="584" y="376" font-size="12.5" fill="#e5e7eb">Submodule 文档 + Ruff / Clippy / 规则单测</text>
+              <text x="584" y="402" font-size="12.5" fill="#93c5fd">Rust 状态控制面 · Python NPU 执行面</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>02 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 02b · APIE ARCHITECTURE ==================== -->
+      <section class="slide" data-chapter="0b" data-title="APIE 推理框架基础架构">
+        <div class="slide-head" style="margin-bottom:10px;">
+          <div class="eyebrow">引擎底座</div>
+          <h1 class="title">APIE 推理框架基础架构</h1>
+        </div>
+
+        <div class="body" style="gap:0;">
+          <div class="diagram" style="padding:12px 14px;">
+            <svg viewBox="0 0 1120 396" role="img" aria-label="APIE 推理框架分层基础架构图">
+              <defs>
+                <marker id="aaB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+                <marker id="aaG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#4b5563"/></marker>
+              </defs>
+
+              <rect x="10" y="10" width="796" height="54" rx="4" fill="#f3f4f6" stroke="#374151" stroke-width="1.5"/>
+              <text x="24" y="33" font-size="14" font-weight="700" fill="#111827">入口与服务层 · HTTP/SSE · /v1/agent · 离线 LLM · apie CLI</text>
+              <text x="24" y="53" font-size="12" fill="#4b5563">EngineService + RequestBroker · 多卡 SPMD · Rust P/D Router</text>
+
+              <line x1="408" y1="64" x2="408" y2="78" stroke="#4b5563" stroke-width="1.5" marker-end="url(#aaG)"/>
+
+              <rect x="10" y="82" width="796" height="64" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.7"/>
+              <text x="24" y="106" font-size="14.5" font-weight="700" fill="#1e3a8a">EngineCore（可变状态与 KV 唯一所有者）</text>
+              <text x="24" y="130" font-size="12.5" fill="#1e40af">Scheduler（连续批 · 分块 Prefill · Lean 纯 C 决策） ｜ KVCacheManager（Paged KV）</text>
+
+              <line x1="250" y1="146" x2="250" y2="164" stroke="#1e40af" stroke-width="1.7" marker-end="url(#aaB)"/>
+              <line x1="566" y1="166" x2="566" y2="148" stroke="#4b5563" stroke-width="1.6" marker-end="url(#aaG)"/>
+
+              <rect x="10" y="166" width="796" height="36" rx="4" fill="#111827"/>
+              <text x="408" y="189" text-anchor="middle" font-size="12.8" font-weight="700" fill="#ffffff">↓ 不可变 BatchPlan    ｜    contracts/ 单向契约（Runner 不反查 Scheduler）    ｜    ↑ ExecutionResult</text>
+
+              <line x1="250" y1="202" x2="250" y2="218" stroke="#1e40af" stroke-width="1.7" marker-end="url(#aaB)"/>
+              <line x1="566" y1="220" x2="566" y2="204" stroke="#4b5563" stroke-width="1.6" marker-end="url(#aaG)"/>
+
+              <rect x="10" y="220" width="256" height="68" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="24" y="246" font-size="14" font-weight="700" fill="#111827">eager</text>
+              <text x="24" y="270" font-size="12" fill="#4b5563">ModelExecutor · 融合算子</text>
+
+              <rect x="280" y="220" width="256" height="68" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="294" y="246" font-size="14" font-weight="700" fill="#111827">graph</text>
+              <text x="294" y="270" font-size="12" fill="#4b5563">ACL Graph 捕获重放</text>
+
+              <rect x="550" y="220" width="256" height="68" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.6"/>
+              <text x="564" y="246" font-size="14" font-weight="700" fill="#1e3a8a">fused_graph</text>
+              <text x="564" y="270" font-size="12" fill="#1e40af">dSpark / 循环式 MTP 融合图</text>
+
+              <line x1="138" y1="288" x2="138" y2="306" stroke="#4b5563" stroke-width="1.4" marker-end="url(#aaG)"/>
+              <line x1="408" y1="288" x2="408" y2="306" stroke="#4b5563" stroke-width="1.4" marker-end="url(#aaG)"/>
+              <line x1="678" y1="288" x2="678" y2="306" stroke="#1e40af" stroke-width="1.5" marker-end="url(#aaB)"/>
+
+              <rect x="10" y="310" width="446" height="72" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="24" y="338" font-size="14" font-weight="700" fill="#111827">模型组合 &amp; Attention Registry</text>
+              <text x="24" y="364" font-size="12.2" fill="#4b5563">gqa · mla · mla_dsa · dsv4（W8A8 / W4A8 量化）</text>
+
+              <rect x="468" y="310" width="338" height="72" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="482" y="338" font-size="14" font-weight="700" fill="#111827">ParallelMesh 并行底座</text>
+              <text x="482" y="364" font-size="12.2" fill="#4b5563">TP / DP / EP / PP / SP / CP</text>
+
+              <line x1="806" y1="114" x2="824" y2="114" stroke="#1e40af" stroke-width="1.7" marker-end="url(#aaB)"/>
+
+              <rect x="828" y="10" width="282" height="178" rx="4" fill="#ffffff" stroke="#1e40af" stroke-width="1.6"/>
+              <rect x="828" y="10" width="282" height="30" rx="4" fill="#1e40af"/>
+              <text x="842" y="30" font-size="13" font-weight="700" fill="#ffffff">三级 KV &amp; P/D（PIE-Cache）</text>
+              <text x="842" y="68" font-size="13" fill="#111827"><tspan font-weight="700">L1</tspan> · NPU HBM 活跃页</text>
+              <text x="842" y="104" font-size="13" fill="#111827"><tspan font-weight="700">L2</tspan> · Host DRAM 复用池</text>
+              <text x="842" y="140" font-size="13" fill="#111827"><tspan font-weight="700">L3</tspan> · Rust SSD 持久层</text>
+              <text x="842" y="170" font-size="12" fill="#1e40af">P/D 传输：TCP / AscendDirect</text>
+
+              <rect x="828" y="206" width="282" height="176" rx="4" fill="#f3f4f6" stroke="#374151" stroke-width="1.5"/>
+              <rect x="828" y="206" width="282" height="30" rx="4" fill="#374151"/>
+              <text x="842" y="226" font-size="13" font-weight="700" fill="#ffffff">Agent 原生特性</text>
+              <text x="842" y="264" font-size="13" fill="#111827">• 在线 / 离线同一套核心</text>
+              <text x="842" y="300" font-size="13" fill="#111827">• Registry 隔离模型与控制流</text>
+              <text x="842" y="336" font-size="13" fill="#111827">• 唯一非交互式 apie CLI</text>
+              <text x="842" y="366" font-size="12" fill="#4b5563">兼顾推理性能与 ATE</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>03 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 02 · POINT 1 ==================== -->
+      <section class="slide" data-chapter="1" data-title="最重要的两件事：Goal 和 Verifier">
+        <div class="slide-head">
+          <div class="eyebrow">01 / 核心问题</div>
+          <h1 class="title">RSI Infra 最重要的是什么？Goal 和 Verifier</h1>
+        </div>
+
+        <div class="body" style="gap:16px;">
+          <div class="diagram" style="padding:12px 16px;">
+            <svg viewBox="0 0 980 226" role="img" aria-label="Goal Verifier 与 Hill Sampling 爬坡示意图">
+              <defs>
+                <marker id="mB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+                <marker id="mR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#b91c1c"/></marker>
+                <marker id="mG2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#6b7280"/></marker>
+              </defs>
+
+              <rect x="10" y="8" width="188" height="40" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.5"/>
+              <text x="104" y="33" text-anchor="middle" font-size="14" font-weight="700" fill="#1e3a8a">Goal · 冻结目标</text>
+              <line x1="198" y1="28" x2="234" y2="28" stroke="#1e40af" stroke-width="1.6" marker-end="url(#mB)"/>
+
+              <rect x="240" y="8" width="188" height="40" rx="4" fill="#ffffff" stroke="#4b5563" stroke-width="1.4"/>
+              <text x="334" y="33" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Trial · 单变量改动</text>
+              <line x1="428" y1="28" x2="464" y2="28" stroke="#1e40af" stroke-width="1.6" marker-end="url(#mB)"/>
+
+              <rect x="470" y="8" width="212" height="40" rx="4" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+              <text x="576" y="33" text-anchor="middle" font-size="14" font-weight="700" fill="#991b1b">Verifier · 独立验收</text>
+              <line x1="682" y1="28" x2="718" y2="28" stroke="#1e40af" stroke-width="1.6" marker-end="url(#mB)"/>
+
+              <rect x="724" y="8" width="246" height="40" rx="4" fill="#111827" stroke="#111827" stroke-width="1.5"/>
+              <text x="847" y="33" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">Hill Sampling · 晋级裁决</text>
+
+              <line x1="10" y1="62" x2="970" y2="62" stroke="#e5e7eb" stroke-width="1"/>
+              <text x="14" y="80" font-size="12.5" font-weight="700" fill="#374151">Hill Sampling 爬坡（样本加权合并，不挑单次最快）</text>
+
+              <line x1="36" y1="208" x2="948" y2="208" stroke="#d1d5db" stroke-width="1.2"/>
+              <line x1="36" y1="208" x2="36" y2="92" stroke="#d1d5db" stroke-width="1.2"/>
+              <text x="26" y="102" text-anchor="end" font-size="11" fill="#6b7280">性能</text>
+              <text x="948" y="222" text-anchor="end" font-size="11" fill="#6b7280">step</text>
+
+              <circle cx="110" cy="174" r="10" fill="#111827"/>
+              <text x="110" y="198" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827">基线 v0</text>
+
+              <path d="M 120 169 Q 220 118 348 120" fill="none" stroke="#1e40af" stroke-width="2.4" marker-end="url(#mB)"/>
+              <rect x="196" y="96" width="130" height="26" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.2"/>
+              <text x="261" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#1e3a8a">候选 A · promoted</text>
+
+              <path d="M 120 174 L 348 162" fill="none" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#mG2)"/>
+              <circle cx="358" cy="162" r="6" fill="#ffffff" stroke="#6b7280" stroke-width="1.5"/>
+              <text x="372" y="166" font-size="12" fill="#4b5563">候选 B · unverified（缺证据）</text>
+
+              <path d="M 120 178 Q 210 196 348 194" fill="none" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#mR)"/>
+              <circle cx="358" cy="194" r="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+              <text x="372" y="198" font-size="12" fill="#b91c1c">候选 C · retained（回归回退）</text>
+
+              <circle cx="360" cy="120" r="10" fill="#1e40af"/>
+              <text x="360" y="144" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">新基线 v1</text>
+
+              <path d="M 370 117 Q 510 90 652 94" fill="none" stroke="#1e40af" stroke-width="2.4" marker-end="url(#mB)"/>
+              <rect x="454" y="82" width="146" height="24" rx="3" fill="#eff6ff" stroke="#1e40af" stroke-width="1"/>
+              <text x="527" y="99" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">持平且省显存 → 晋级</text>
+
+              <path d="M 370 123 L 555 134" fill="none" stroke="#b91c1c" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#mR)"/>
+              <circle cx="564" cy="134" r="5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.4"/>
+              <text x="576" y="138" font-size="11.5" fill="#b91c1c">未过门禁 → 退回 v1</text>
+
+              <circle cx="664" cy="94" r="10" fill="#1e40af"/>
+              <text x="664" y="118" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e3a8a">新基线 v2</text>
+
+              <path d="M 674 94 L 860 94" fill="none" stroke="#1e40af" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#mB)"/>
+              <text x="872" y="98" font-size="12.5" font-weight="700" fill="#1e3a8a">持续迭代</text>
+            </svg>
+          </div>
+
+          <div class="cols-2">
+            <div class="block blue">
+              <h3>Goal：往哪改、最多省多少</h3>
+              <ul class="list">
+                <li>模型、拓扑、负载哈希冻结成确定性 <span class="mono">goal_id</span>。</li>
+                <li>定指标优先级（TTFT / TPOT &gt; 存储），不绑死改法。</li>
+                <li>先算关键路径与理论空间，避免无效试错。</li>
+              </ul>
+            </div>
+
+            <div class="block red">
+              <h3>Verifier：快没快、改坏没有</h3>
+              <ul class="list">
+                <li>Bench 控制器与 Agent 隔离，防篡改评测与基线。</li>
+                <li><strong>正确性 &gt; 可维护性 &gt; 性能</strong>，预估不代实测。</li>
+                <li>缺证据标 <span class="mono">unverified</span>，超门槛自动回退。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>04 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 02b · REAL TPOT DROP CURVE ==================== -->
+      <section class="slide" data-chapter="1" data-title="实测曲线：DeepSeek V4 + dSpark TPOT 下降">
+        <div class="slide-head" style="margin-bottom:10px;">
+          <div class="eyebrow">01 / 实测案例 · APIE #186</div>
+          <h1 class="title">DeepSeek V4 + dSpark 真实 TPOT 下降曲线</h1>
+        </div>
+
+        <div class="body" style="gap:14px;">
+          <div class="diagram" style="padding:14px 16px;">
+            <svg viewBox="0 0 1040 332" role="img" aria-label="DeepSeek V4 + dSpark 400 轮 RSI 实测 TPOT 下降曲线">
+              <!-- Horizontal Grid Lines (8.0 to 12.0 ms) -->
+              <line x1="68" y1="59" x2="1016" y2="59" stroke="#e5e7eb" stroke-width="1"/>
+              <line x1="68" y1="117" x2="1016" y2="117" stroke="#e5e7eb" stroke-width="1"/>
+              <line x1="68" y1="174" x2="1016" y2="174" stroke="#b91c1c" stroke-width="1.6" stroke-dasharray="6 4"/>
+              <line x1="68" y1="232" x2="1016" y2="232" stroke="#e5e7eb" stroke-width="1"/>
+              <line x1="68" y1="290" x2="1016" y2="290" stroke="#9ca3af" stroke-width="1.4"/>
+              <line x1="68" y1="30" x2="68" y2="290" stroke="#9ca3af" stroke-width="1.4"/>
+
+              <!-- Y-axis Labels -->
+              <text x="58" y="63" text-anchor="end" font-size="12" fill="#4b5563">12.0</text>
+              <text x="58" y="121" text-anchor="end" font-size="12" fill="#4b5563">11.0</text>
+              <text x="58" y="178" text-anchor="end" font-size="12.5" font-weight="700" fill="#b91c1c">10.0</text>
+              <text x="58" y="236" text-anchor="end" font-size="12" fill="#4b5563">9.0</text>
+              <text x="58" y="294" text-anchor="end" font-size="12" fill="#4b5563">8.0</text>
+              <text x="18" y="24" font-size="11.5" font-weight="700" fill="#374151">TPOT (ms/token)</text>
+
+              <!-- Goal Line Label -->
+              <text x="1014" y="167" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">Goal ≤ 10.0 ms</text>
+
+              <!-- Legend (top right) -->
+              <circle cx="696" cy="24" r="5" fill="#1e40af"/>
+              <text x="708" y="28" font-size="12" font-weight="600" fill="#111827">晋级基线（promoted）</text>
+              <circle cx="868" cy="24" r="5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="880" y="28" font-size="12" fill="#4b5563">回退试验（retained）</text>
+
+              <!-- Subtle area under curve -->
+              <path d="M 96 62 L 180 109 L 264 128 L 348 143 L 432 151 L 516 155 L 600 161 L 684 170 L 768 186 L 852 202 L 928 227 L 998 242 L 998 290 L 96 290 Z" fill="#eff6ff" opacity="0.72"/>
+
+              <!-- Main Promoted Curve -->
+              <path d="M 96 62 L 180 109 L 264 128 L 348 143 L 432 151 L 516 155 L 600 161 L 684 170 L 768 186 L 852 202 L 928 227 L 998 242" fill="none" stroke="#1e40af" stroke-width="2.8" stroke-linejoin="round"/>
+
+              <!-- Retained / Rejected Trial Dots (real Hill Sampling rejections) -->
+              <circle cx="222" cy="93" r="4.5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="222" y="83" text-anchor="middle" font-size="10.5" fill="#b91c1c">11.41</text>
+
+              <circle cx="306" cy="114" r="4.5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="306" y="104" text-anchor="middle" font-size="10.5" fill="#b91c1c">11.05</text>
+
+              <circle cx="390" cy="118" r="4.5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="390" y="108" text-anchor="middle" font-size="10.5" fill="#b91c1c">10.98</text>
+
+              <circle cx="474" cy="125" r="4.5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="474" y="115" text-anchor="middle" font-size="10.5" fill="#b91c1c">10.85</text>
+
+              <circle cx="890" cy="172" r="4.5" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="890" y="162" text-anchor="middle" font-size="10.5" fill="#b91c1c">10.05</text>
+
+              <!-- Promoted Milestone Dots & Values -->
+              <circle cx="96" cy="62" r="6" fill="#111827"/>
+              <text x="96" y="48" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827">11.95</text>
+
+              <circle cx="180" cy="109" r="5.5" fill="#1e40af"/>
+              <text x="180" y="128" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">11.13</text>
+
+              <circle cx="264" cy="128" r="5.5" fill="#1e40af"/>
+              <text x="264" y="147" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">10.80</text>
+
+              <circle cx="348" cy="143" r="5.5" fill="#1e40af"/>
+              <text x="348" y="162" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">10.55</text>
+
+              <circle cx="432" cy="151" r="5" fill="#1e40af"/>
+              <text x="432" y="169" text-anchor="middle" font-size="11" fill="#1e3a8a">10.41</text>
+
+              <circle cx="516" cy="155" r="5" fill="#1e40af"/>
+              <text x="516" y="173" text-anchor="middle" font-size="11" fill="#1e3a8a">10.33</text>
+
+              <circle cx="600" cy="161" r="5" fill="#1e40af"/>
+              <text x="600" y="182" text-anchor="middle" font-size="11" fill="#1e3a8a">10.24</text>
+
+              <circle cx="684" cy="170" r="5" fill="#1e40af"/>
+              <text x="684" y="191" text-anchor="middle" font-size="11" fill="#1e3a8a">10.07</text>
+
+              <!-- T145 Breakthrough -->
+              <circle cx="768" cy="186" r="7" fill="#1e40af" stroke="#ffffff" stroke-width="2"/>
+              <rect x="716" y="198" width="104" height="24" rx="3" fill="#1e40af"/>
+              <text x="768" y="214" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">9.80 · 破 10ms</text>
+
+              <circle cx="852" cy="202" r="5.5" fill="#1e40af"/>
+              <text x="852" y="222" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">9.52</text>
+
+              <circle cx="928" cy="227" r="5.5" fill="#1e40af"/>
+              <text x="928" y="247" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e3a8a">9.09</text>
+
+              <circle cx="998" cy="242" r="7" fill="#111827" stroke="#ffffff" stroke-width="2"/>
+              <text x="998" y="263" text-anchor="middle" font-size="13" font-weight="800" fill="#111827">8.83</text>
+
+              <!-- X-axis Labels -->
+              <text x="96" y="312" text-anchor="middle" font-size="11.5" font-weight="700" fill="#111827">Base</text>
+              <text x="180" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T46</text>
+              <text x="264" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T64</text>
+              <text x="348" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T86</text>
+              <text x="432" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T110</text>
+              <text x="516" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T123</text>
+              <text x="600" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T132</text>
+              <text x="684" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T141</text>
+              <text x="768" y="312" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e40af">T145</text>
+              <text x="852" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T193</text>
+              <text x="928" y="312" text-anchor="middle" font-size="11.5" fill="#4b5563">T213</text>
+              <text x="998" y="312" text-anchor="middle" font-size="11.5" font-weight="700" fill="#111827">T400</text>
+            </svg>
+          </div>
+
+          <div class="metrics">
+            <div class="metric"><div class="num blue">11.95 → 8.83 ms</div><div class="lbl">T1/C4 真实 Agent TPOT（-26%）</div></div>
+            <div class="metric"><div class="num">Trial 145</div><div class="lbl">首次稳定击穿 10 ms 目标线</div></div>
+            <div class="metric"><div class="num">400 轮 Trial</div><div class="lbl">Ascend A3 · 1P1D · dSpark K7</div></div>
+            <div class="metric"><div class="num red">严守门禁</div><div class="lbl">回归与噪声试验一律回退</div></div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>05 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 03 · POINT 2 ==================== -->
+      <section class="slide" data-chapter="1" data-title="Goal 怎么定：数学建模 + Lean + 预估">
+        <div class="slide-head">
+          <div class="eyebrow">02 / 目标设定</div>
+          <h1 class="title">Goal 怎么定：数学建模 + Lean + 准确预估</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-2-wide">
+            <div style="display:flex;flex-direction:column;gap:14px;">
+              <div class="math-box">
+                <div class="math-title">Roofline 阶段耗时下界</div>
+                <div class="math-eq">
+                  <span>T<sub>stage</sub></span><span>≥</span><span>max (</span>
+                  <span class="frac"><span class="n">F</span><span class="d">P<sub>eff</sub></span></span>
+                  <span>,</span>
+                  <span class="frac"><span class="n">D<sub>bytes</sub></span><span class="d">B<sub>sustained</sub></span></span>
+                  <span>)</span>
+                </div>
+                <div class="math-note">有效算力 P<sub>eff</sub> 与持续带宽 B<sub>sustained</sub> 用同拓扑微基准校准</div>
+              </div>
+
+              <div class="math-box">
+                <div class="math-title">P/D 分离 TTFT 上界（FirstToken.lean）</div>
+                <div class="math-eq" style="font-size:17.5px;">
+                  <span>TTFT<sub>upper</sub> = max ( T<sub>D接入</sub> , T<sub>P等待</sub> + W × Δ + T<sub>KV传输</sub> ) + T<sub>D认领</sub> + T<sub>解码</sub> + T<sub>返回</sub></span>
+                </div>
+                <div class="math-note">D 端接入成瓶颈时，继续压 P 端无收益</div>
+              </div>
+
+              <div class="block blue" style="padding-top:10px;">
+                <h3>Lean · 数学代码化</h3>
+                <ul class="list">
+                  <li>页预算、对齐、后缀预留写成可编译代码，编译器验收边界。</li>
+                  <li>估算与实现共用定义；带宽与排队抖动靠微基准校准。</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h3>128K 标准 Goal 合同</h3>
+              <div class="metrics" style="grid-template-columns:1fr 1fr;padding:10px 0;">
+                <div class="metric"><div class="num blue">128K–160K</div><div class="lbl">实际输入区间</div></div>
+                <div class="metric"><div class="num">1 / 4 / 16 / 32</div><div class="lbl">并发档位</div></div>
+                <div class="metric"><div class="num">≥ 8 轮</div><div class="lbl">连续续写</div></div>
+                <div class="metric"><div class="num">16K</div><div class="lbl">输出上限</div></div>
+              </div>
+              <ul class="list">
+                <li>自动生成冻结 JSON 与目标指令。</li>
+                <li>offload / MTP 假设入指纹，变更须升版本。</li>
+                <li>未绑 Bench 标 <span class="mono">prediction_only</span>。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>06 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 04 · POINT 3A ==================== -->
+      <section class="slide" data-chapter="1" data-title="Verifier 怎么测：单 Batch、多 Batch 与 AgentX">
+        <div class="slide-head">
+          <div class="eyebrow">03 / Verifier · 负载设计</div>
+          <h1 class="title">Verifier 怎么测：三类负载 + 回退门槛</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-3">
+            <div class="block blue">
+              <h3>1. 单 Batch（B = 1）</h3>
+              <ul class="list">
+                <li>冻结 Spec-Bench 12 题（8 Decode + 4 长 Prefill）。</li>
+                <li>不填充、不忽略 EOS，输出上限 4096。</li>
+                <li>盯极限 TPOT、静态图、MTP 接受率与精度。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>2. 多 Batch 矩阵（并发 1–100）</h3>
+              <table class="tbl" style="font-size:13px;margin:4px 0 8px;">
+                <thead><tr><th>输入 \ 输出</th><th>短输出</th><th>长输出</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>短输入</strong></td><td>调度开销</td><td>稳态 Decode</td></tr>
+                  <tr><td><strong>长输入</strong></td><td>Prefill / TTFT</td><td>KV 容量抖动</td></tr>
+                </tbody>
+              </table>
+              <ul class="list">
+                <li>加混合长度流量，查有效 Batch 与 P99。</li>
+              </ul>
+            </div>
+
+            <div class="block red">
+              <h3>3. AgentX 真实长程负载</h3>
+              <ul class="list">
+                <li>真实工具 + 独立沙箱 + 固定源码任务，自然变长。</li>
+                <li>128K 标准 / 512K+ 高压分档，分阶段统计。</li>
+                <li>Trace Replay 回放同一轨迹对齐服务端差异。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="metrics">
+            <div class="metric"><div class="num red">&gt; 5%</div><div class="lbl">TTFT / TPOT 退化回退</div></div>
+            <div class="metric"><div class="num red">&gt; 3pp</div><div class="lbl">Prefix 命中下降回退</div></div>
+            <div class="metric"><div class="num">任意失败</div><div class="lbl">成绩作废</div></div>
+            <div class="metric"><div class="num blue">同口径</div><div class="lbl">Commit + 思考档锁定</div></div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>07 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 05 · POINT 3B ==================== -->
+      <section class="slide" data-chapter="1" data-title="Infra 监控全景图：每个位置盯什么">
+        <div class="slide-head" style="margin-bottom:10px;">
+          <div class="eyebrow">03 / Verifier · Infra 监控</div>
+          <h1 class="title">Infra 监控全景：6 个位置各盯什么</h1>
+        </div>
+
+        <div class="body" style="gap:0;">
+          <div class="diagram" style="padding:12px 14px;">
+            <svg viewBox="0 0 1120 412" role="img" aria-label="APIE 与 PIE-RSI 全链路 Infra 监控布点图">
+              <defs>
+                <marker id="m5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+                <marker id="m5g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#6b7280"/></marker>
+              </defs>
+
+              <rect x="10" y="8" width="328" height="128" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.6"/>
+              <rect x="10" y="8" width="328" height="28" rx="4" fill="#1e40af"/>
+              <text x="22" y="27" font-size="13.5" font-weight="700" fill="#ffffff">① Rust 前端 &amp; P/D Router</text>
+              <text x="22" y="58" font-size="12.5" fill="#111827">• TTFT / TPOT / TTLT / ITL（P50/95/99）</text>
+              <text x="22" y="82" font-size="12.5" fill="#111827">• P/D 拆段：queue / compute / transfer</text>
+              <text x="22" y="106" font-size="12.5" fill="#b91c1c" font-weight="600">• 失败率 &amp; 取消率单列 · 租约 ≥ 85%</text>
+
+              <line x1="338" y1="72" x2="376" y2="72" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m5)"/>
+              <text x="357" y="62" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e40af">路由</text>
+
+              <rect x="380" y="8" width="332" height="128" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <rect x="380" y="8" width="332" height="28" rx="4" fill="#374151"/>
+              <text x="392" y="27" font-size="13.5" font-weight="700" fill="#ffffff">② Prefill 副本 P0..Pn</text>
+              <text x="392" y="58" font-size="12.5" fill="#111827">• 副本均衡：inflight / capacity、CV</text>
+              <text x="392" y="82" font-size="12.5" fill="#b91c1c" font-weight="600">• 偏斜告警：持续均值 CV ≥ 0.5</text>
+              <text x="392" y="106" font-size="12.5" fill="#111827">• Prefix 命中率（续写 &lt; 80% 排查）</text>
+
+              <line x1="712" y1="72" x2="766" y2="72" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m5)"/>
+              <text x="739" y="62" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1e40af">KV 传输</text>
+
+              <rect x="770" y="8" width="340" height="128" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <rect x="770" y="8" width="340" height="28" rx="4" fill="#374151"/>
+              <text x="782" y="27" font-size="13.5" font-weight="700" fill="#ffffff">③ Decode 副本 D0..Dn</text>
+              <text x="782" y="58" font-size="12.5" fill="#111827">• 有效 Batch · waiting · 抢占次数</text>
+              <text x="782" y="82" font-size="12.5" fill="#b91c1c" font-weight="600">• ACL Graph 命中率（防退回 Eager）</text>
+              <text x="782" y="106" font-size="12.5" fill="#111827">• MTP / Spec 接受率与有效产出</text>
+
+              <line x1="546" y1="136" x2="546" y2="160" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#m5g)"/>
+              <line x1="940" y1="136" x2="940" y2="160" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#m5g)"/>
+
+              <rect x="10" y="164" width="1100" height="90" rx="4" fill="#f9fafb" stroke="#6b7280" stroke-width="1.4"/>
+              <text x="22" y="187" font-size="13.5" font-weight="700" fill="#111827">④ 三级 KV 存储（PIE-Cache）</text>
+              <text x="240" y="187" font-size="12" fill="#b91c1c" font-weight="600">防 KV 页泄露 · 缺测留 null 不估算</text>
+
+              <rect x="22" y="198" width="350" height="44" rx="3" fill="#ffffff" stroke="#1e40af" stroke-width="1.2"/>
+              <text x="34" y="225" font-size="12.8" fill="#1e3a8a"><tspan font-weight="700">L1 HBM</tspan> · 每 rank allocated / resident</text>
+
+              <line x1="374" y1="220" x2="408" y2="220" stroke="#6b7280" stroke-width="1.5" marker-end="url(#m5g)"/>
+
+              <rect x="412" y="198" width="320" height="44" rx="3" fill="#ffffff" stroke="#4b5563" stroke-width="1.2"/>
+              <text x="424" y="225" font-size="12.8" fill="#111827"><tspan font-weight="700">L2 DRAM</tspan> · 驻留 · 驱逐 · 写回水位</text>
+
+              <line x1="734" y1="220" x2="768" y2="220" stroke="#6b7280" stroke-width="1.5" marker-end="url(#m5g)"/>
+
+              <rect x="772" y="198" width="326" height="44" rx="3" fill="#ffffff" stroke="#4b5563" stroke-width="1.2"/>
+              <text x="784" y="225" font-size="12.8" fill="#111827"><tspan font-weight="700">L3 SSD</tspan> · used_bytes &amp; 已提交对象</text>
+
+              <rect x="10" y="274" width="542" height="126" rx="4" fill="#ffffff" stroke="#111827" stroke-width="1.6"/>
+              <rect x="10" y="274" width="542" height="28" rx="4" fill="#111827"/>
+              <text x="22" y="293" font-size="13.5" font-weight="700" fill="#ffffff">⑤ NPU 计算与 HBM（按单 rank）</text>
+              <text x="22" y="326" font-size="12.5" fill="#111827">• Cube / Vector 活跃占比 · 算子发射间隙</text>
+              <text x="22" y="352" font-size="12.5" fill="#111827">• HBM 持续带宽占比 · 重型 Profiler 与 Bench 隔离</text>
+              <text x="22" y="378" font-size="12.5" fill="#b91c1c" font-weight="600">• 必看单 rank：防均值掩盖最慢卡同步气泡</text>
+
+              <rect x="568" y="274" width="542" height="126" rx="4" fill="#ffffff" stroke="#111827" stroke-width="1.6"/>
+              <rect x="568" y="274" width="542" height="28" rx="4" fill="#111827"/>
+              <text x="580" y="293" font-size="13.5" font-weight="700" fill="#ffffff">⑥ 互联网络 &amp; 主机侧（独立只读端口）</text>
+              <text x="580" y="326" font-size="12.5" fill="#111827">• NIC RX / TX 分列线速占比（单向 ≥ 90% 预警）</text>
+              <text x="580" y="352" font-size="12.5" fill="#111827">• HCCL 有效带宽（ΣSize / ΣTime）与同步等待</text>
+              <text x="580" y="378" font-size="12.5" fill="#b91c1c" font-weight="600">• Host CPU 单核忙时（设备空 + 间隙大 → 查主机）</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>08 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 06 · POINT 4 ==================== -->
+      <section class="slide" data-chapter="2" data-title="自动论文收集系统">
+        <div class="slide-head">
+          <div class="eyebrow">04 / 外部输入</div>
+          <h1 class="title">自动论文收集系统</h1>
+        </div>
+
+        <div class="body">
+          <div class="diagram">
+            <svg viewBox="0 0 920 104" role="img" aria-label="论文收集流程">
+              <defs>
+                <marker id="m4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+              </defs>
+              <rect x="8" y="16" width="158" height="70" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="87" y="45" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">1. 增量拉取</text>
+              <text x="87" y="68" text-anchor="middle" font-size="12" fill="#4b5563">ID 去重 · 游标</text>
+
+              <line x1="166" y1="51" x2="192" y2="51" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m4)"/>
+
+              <rect x="198" y="16" width="164" height="70" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="280" y="45" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">2. 抽证据卡</text>
+              <text x="280" y="68" text-anchor="middle" font-size="12" fill="#4b5563">硬件 / 精度 / 基线</text>
+
+              <line x1="362" y1="51" x2="388" y2="51" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m4)"/>
+
+              <rect x="394" y="16" width="164" height="70" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.6"/>
+              <text x="476" y="45" text-anchor="middle" font-size="14.5" font-weight="700" fill="#1e3a8a">3. 匹配热点</text>
+              <text x="476" y="68" text-anchor="middle" font-size="12" fill="#1e40af">对照 NPU Profile</text>
+
+              <line x1="558" y1="51" x2="584" y2="51" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m4)"/>
+
+              <rect x="590" y="16" width="150" height="70" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="665" y="45" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">4. 最小复现</text>
+              <text x="665" y="68" text-anchor="middle" font-size="12" fill="#4b5563">定预算测精度/速度</text>
+
+              <line x1="740" y1="51" x2="766" y2="51" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m4)"/>
+
+              <rect x="772" y="16" width="140" height="70" rx="4" fill="#f3f4f6" stroke="#111827" stroke-width="1.6"/>
+              <text x="842" y="45" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">5. PR 入库</text>
+              <text x="842" y="68" text-anchor="middle" font-size="12" fill="#4b5563">进 Recipe KB</text>
+            </svg>
+          </div>
+
+          <div class="cols-3">
+            <div class="block blue">
+              <h3>拆清适用条件</h3>
+              <ul class="list">
+                <li>强制抽硬件、精度、并行度、基线。</li>
+                <li>原文未写明一律标 <span class="mono">unknown</span>。</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>只打当前瓶颈</h3>
+              <ul class="list">
+                <li>对照本地 <span class="mono">layer_breakdown</span> 热点。</li>
+                <li>不中关键路径或强依赖 CUDA 直接过滤。</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>成败都留档</h3>
+              <ul class="list">
+                <li>有效方向转 Recipe，不存旧 Diff。</li>
+                <li>失败写进 <span class="mono">negative-results.md</span> 防重踩。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>09 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 06b · POINT 4b (AUTO-COLLECTED KB) ==================== -->
+      <section class="slide" data-chapter="2" data-title="自动收集的知识库系统（Recipe KB）">
+        <div class="slide-head">
+          <div class="eyebrow">04 / 知识沉淀</div>
+          <h1 class="title">自动收集的知识库系统（Recipe KB）</h1>
+        </div>
+
+        <div class="body">
+          <div class="diagram">
+            <svg viewBox="0 0 920 140" role="img" aria-label="自动收集的知识库系统数据流">
+              <defs>
+                <marker id="m4b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+              </defs>
+
+              <rect x="8" y="10" width="178" height="52" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="97" y="41" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">外部论文复现</text>
+
+              <rect x="8" y="78" width="178" height="52" rx="4" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+              <text x="97" y="109" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">内部作业提炼</text>
+
+              <path d="M186 36 L212 36 L212 70 L232 70" fill="none" stroke="#1e40af" stroke-width="1.7" marker-end="url(#m4b)"/>
+              <path d="M186 104 L212 104 L212 70" fill="none" stroke="#1e40af" stroke-width="1.7"/>
+
+              <rect x="238" y="28" width="154" height="84" rx="4" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.6"/>
+              <text x="315" y="64" text-anchor="middle" font-size="14.5" font-weight="700" fill="#991b1b">PR 人工门禁</text>
+              <text x="315" y="90" text-anchor="middle" font-size="12" fill="#7f1d1d">严禁自动追加</text>
+
+              <line x1="392" y1="70" x2="420" y2="70" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m4b)"/>
+
+              <rect x="426" y="12" width="298" height="116" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.7"/>
+              <text x="575" y="40" text-anchor="middle" font-size="14.5" font-weight="700" fill="#1e3a8a">Recipe KB（纯文本 · Git 可审）</text>
+              <text x="575" y="68" text-anchor="middle" font-size="12.5" fill="#111827">recipes/：方向与条件（不存旧 Diff）</text>
+              <text x="575" y="94" text-anchor="middle" font-size="12.5" fill="#111827">knowledge/：瓶颈 · 故障 · 负结果 · 图安全</text>
+
+              <line x1="724" y1="70" x2="752" y2="70" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m4b)"/>
+
+              <rect x="758" y="28" width="154" height="84" rx="4" fill="#f3f4f6" stroke="#111827" stroke-width="1.6"/>
+              <text x="835" y="64" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">下一轮 Planner</text>
+              <text x="835" y="90" text-anchor="middle" font-size="12" fill="#1e40af" font-weight="600">扫 INDEX · 限读 ≤3 条</text>
+            </svg>
+          </div>
+
+          <div class="cols-3">
+            <div class="block blue">
+              <h3>双路收集 · PR 守门</h3>
+              <ul class="list">
+                <li>论文复现 + 作业 <span class="mono">final_report</span> 自动产草稿。</li>
+                <li>仅人工 PR 审阅后晋级，防脏经验污染。</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>纯文本资产 · 不存 Diff</h3>
+              <ul class="list">
+                <li>不用向量库，全仓 Markdown 可 grep/评审。</li>
+                <li>只记方向与排雷，代码每轮现场重写。</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>两级检索 · 守住注意力</h3>
+              <ul class="list">
+                <li>CI 自动生成并校验 <span class="mono">INDEX.md</span> 防过期。</li>
+                <li>先扫目录再最多加载 <strong>≤3 条</strong>正文。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="note blue">
+            <strong>演进方向 · 知识尽量 Lean 化：</strong><span class="mono">knowledge/</span> 中反复验证的硬约束（图安全、对齐边界、高频故障前提）逐步沉淀为可机检的 Lean 契约，能编译器拦截就不靠读文档。
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>10 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 07 · POINT 5 ==================== -->
+      <section class="slide" data-chapter="2" data-title="优化 Skill 工具箱">
+        <div class="slide-head">
+          <div class="eyebrow">05 / Harness 与 Skill 工具箱</div>
+          <h1 class="title">优化 Skill 工具箱</h1>
+          <div class="sub"><strong>Harness 的核心：节约模型宝贵的注意力</strong>，把上下文留给优化方案。</div>
+        </div>
+
+        <div class="body">
+          <div class="cols-4">
+            <div class="block blue">
+              <h3>诊断类</h3>
+              <ul class="list">
+                <li>Profile 热点分析</li>
+                <li>逐层算子拆解</li>
+                <li>因果根因调试</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>改动类</h3>
+              <ul class="list">
+                <li>单变量 Code Trial</li>
+                <li>算子融合描述</li>
+                <li>量化与 MTP 适配</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>验收类</h3>
+              <ul class="list">
+                <li>统一调用 Bench</li>
+                <li>精度回归检查</li>
+                <li>投机解码校准</li>
+              </ul>
+            </div>
+            <div class="block">
+              <h3>知识检索</h3>
+              <ul class="list">
+                <li>先扫 <span class="mono">INDEX.md</span></li>
+                <li>最多读 ≤3 条</li>
+                <li>JSON Envelope 交接</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>案例：同一个融合 Skill（matmul + allreduce），不同场景结果完全相反</h3>
+            <div class="cols-3" style="margin-top:6px;">
+              <div>
+                <div style="font-size:14px;color:var(--ink-2);">Gemma · Decode（TP &gt; 1）</div>
+                <div style="font-family:var(--font-mono);font-size:21px;font-weight:800;margin-top:4px;" class="ok">+14.1%（采纳）</div>
+              </div>
+              <div>
+                <div style="font-size:14px;color:var(--ink-2);">Qwen3.6-27B · Decode</div>
+                <div style="font-family:var(--font-mono);font-size:21px;font-weight:800;margin-top:4px;color:var(--ink);">+1–2%（噪声回退）</div>
+              </div>
+              <div>
+                <div style="font-size:14px;color:var(--ink-2);">Qwen3-VL · Prefill</div>
+                <div style="font-family:var(--font-mono);font-size:21px;font-weight:800;margin-top:4px;" class="warn">精度 0.75 → 0.58（否决）</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>11 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 08 · POINT 9 (WITH RUST / PYTHON SPLIT) ==================== -->
+      <section class="slide" data-chapter="3" data-title="Lean 到真实代码怎么接（含 Rust / Python 分工）">
+        <div class="slide-head">
+          <div class="eyebrow">06 / 形式化衔接</div>
+          <h1 class="title">Lean → 真实代码怎么衔接（含 Rust / Python 分工）</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-3">
+            <div class="block blue">
+              <h3>1. 源码提取 + 突变反证</h3>
+              <ul class="list">
+                <li>直接从源码 AST 提取定义，不手抄模型。</li>
+                <li>CI 内存改坏公式（如 &lt; 改 &lt;=），定理必须报错。</li>
+                <li>禁 <span class="mono">sorryAx</span> 与自定义公理。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>2. 编译成轻量纯 C 下沉</h3>
+              <ul class="list">
+                <li>生成零依赖纯 C（<span class="mono">dispatch.inc</span> / <span class="mono">token_pages.c</span>）。</li>
+                <li>编进 Rust/Python 扩展，线上不装 Lean。</li>
+                <li>CI 逐字比对 + 启动校验策略摘要。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>3. 运行时轨迹回放核验</h3>
+              <ul class="list">
+                <li>CI 起真实 Rust 前端与 P/D 并发跑 32 请求。</li>
+                <li>真实轨迹送进 Lean 内核逐条复核。</li>
+                <li>缺文件或任一条不符直接拦下。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="diagram" style="padding:14px 16px;">
+            <svg viewBox="0 0 920 104" role="img" aria-label="Lean Rust Python 三层分工">
+              <defs>
+                <marker id="m8" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+                <marker id="m8g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#374151"/></marker>
+              </defs>
+              <rect x="8" y="10" width="224" height="82" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.6"/>
+              <text x="120" y="38" text-anchor="middle" font-size="14.5" font-weight="700" fill="#1e3a8a">Lean · 决策与算术</text>
+              <text x="120" y="66" text-anchor="middle" font-size="12.2" fill="#1e40af">调度 / 分页 / 状态迁移 → 纯 C</text>
+
+              <line x1="232" y1="51" x2="294" y2="51" stroke="#1e40af" stroke-width="1.8" marker-end="url(#m8)"/>
+              <text x="263" y="41" text-anchor="middle" font-size="11.5" fill="#1e40af">纯 C ABI</text>
+
+              <rect x="300" y="10" width="302" height="82" rx="4" fill="#ffffff" stroke="#111827" stroke-width="1.8"/>
+              <text x="451" y="38" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">Rust · 状态所有权 &amp; 控制面</text>
+              <text x="451" y="66" text-anchor="middle" font-size="12.2" fill="#374151">唯一状态写入者 · HTTP/SSE · KV 事务 · 路由</text>
+
+              <line x1="602" y1="40" x2="658" y2="40" stroke="#374151" stroke-width="1.6" marker-end="url(#m8g)"/>
+              <text x="630" y="32" text-anchor="middle" font-size="11" fill="#374151">执行计划</text>
+              <line x1="658" y1="64" x2="602" y2="64" stroke="#1e40af" stroke-width="1.6" marker-end="url(#m8)"/>
+              <text x="630" y="81" text-anchor="middle" font-size="11" fill="#1e40af">事件回执</text>
+
+              <rect x="664" y="10" width="248" height="82" rx="4" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.5"/>
+              <text x="788" y="38" text-anchor="middle" font-size="14.5" font-weight="700" fill="#111827">Python · NPU 执行面</text>
+              <text x="788" y="66" text-anchor="middle" font-size="12.2" fill="#374151">forward · ACL Graph · 不直接改状态</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>12 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 09 · POINT 10 ==================== -->
+      <section class="slide" data-chapter="3" data-title="哪些地方值得验证正确性">
+        <div class="slide-head">
+          <div class="eyebrow">07 / 验证边界</div>
+          <h1 class="title">哪些部分值得投入正确性验证？</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-3">
+            <div class="block blue">
+              <h3>Lean 证明（~20 条跨框架通用）</h3>
+              <ul class="list">
+                <li><strong>KV 页与对齐</strong>：不越界、引用回滚、无回执不释放。</li>
+                <li><strong>多流同步</strong>：Event 顺序防卡死、P/D 旧回执隔离。</li>
+                <li><strong>并行切分</strong>：PP/DP/CP/EP 唯一归属与连续覆盖。</li>
+                <li><strong>投机采样</strong>：接受概率与残差归一化守恒。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>差分与故障注入</h3>
+              <ul class="list">
+                <li><strong>算子数值</strong>：融合/量化多 shape 对照 reference。</li>
+                <li><strong>故障清理</strong>：注入第 k 页失败、取消清理查孤儿页。</li>
+                <li><strong>ABI 与图捕获</strong>：头文件签名、ACL/CUDA Graph 依赖。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>同负载 A/B 实测</h3>
+              <ul class="list">
+                <li><strong>端到端性能</strong>：真卡 TTFT、TPOT、吞吐与 P99。</li>
+                <li><strong>存储与通信</strong>：张量搬运、HCCL 与链路拥塞。</li>
+                <li><strong>长稳压测</strong>：Soak 长跑查显存碎片与偶发故障。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="note blue">
+            <strong>克制上限 20–25 条：</strong>目标是加快 RSI 优化速度（DeepInfer 12 条 + 反例突变 ~6s 跑完），踩到真机高危坑再补 1 条。
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>13 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 10 · POINT 6 ==================== -->
+      <section class="slide" data-chapter="4" data-title="单 Agent 还是多 Agent">
+        <div class="slide-head">
+          <div class="eyebrow">08 / Agent 协同</div>
+          <h1 class="title">单 Agent 还是多 Agent？拆不干净就别拆</h1>
+        </div>
+
+        <div class="body">
+          <div class="note blue">
+            <strong>并行三前提：</strong>① 接口先冻结　② 代码目录与硬件隔离　③ 各自独立过验收。
+          </div>
+
+          <div class="cols-2">
+            <div class="block blue">
+              <h3>适合多 Agent 并行</h3>
+              <ul class="list">
+                <li><strong>多候选探索</strong>：同基线下并行试不同方向，独立测速择优。</li>
+                <li><strong>独立子模块</strong>：不同模型族、独立算子、已定 Schema 的前后端。</li>
+                <li><strong>职责分离</strong>：论文采集、Bench 监督、写代码互不改同一文件。</li>
+                <li><strong>目录隔离</strong>：用仓外独立 clone（禁仓内 <span class="mono">git worktree</span>）。</li>
+              </ul>
+            </div>
+
+            <div class="block red">
+              <h3>坚决用单 Agent</h3>
+              <ul class="list">
+                <li><strong>紧耦合状态机</strong>：KV 分配、驱逐、回滚共用状态，拆开必破不变量。</li>
+                <li><strong>跨层查 Bug</strong>：Rust 前端 → P/D → EngineCore → NPU 需连贯上下文。</li>
+                <li><strong>单点深度重构</strong>：共享显存预算、图捕获 staging 与通信协同。</li>
+                <li><strong>单机/单卡</strong>：一个 clone 只留一个活动分支。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>14 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 11 · POINT 7 ==================== -->
+      <section class="slide" data-chapter="4" data-title="多个分支怎么合并">
+        <div class="slide-head">
+          <div class="eyebrow">09 / 分支合并</div>
+          <h1 class="title">多个分支怎么合并？</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-2-wide">
+            <div class="diagram" style="padding:18px;">
+              <svg viewBox="0 0 520 226" role="img" aria-label="多分支合并流程">
+                <defs>
+                  <marker id="m7" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#1e40af"/></marker>
+                  <marker id="m7r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#b91c1c"/></marker>
+                </defs>
+                <line x1="24" y1="113" x2="496" y2="113" stroke="#9ca3af" stroke-width="1.6" stroke-dasharray="4 4"/>
+                <circle cx="44" cy="113" r="8" fill="#111827"/>
+                <text x="44" y="140" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827">main</text>
+
+                <circle cx="128" cy="113" r="8" fill="#1e40af"/>
+                <text x="128" y="92" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1e40af">① 契约先合</text>
+
+                <path d="M 128 113 Q 172 42 226 42 L 308 42 Q 350 42 382 104" fill="none" stroke="#1e40af" stroke-width="2" marker-end="url(#m7)"/>
+                <rect x="208" y="22" width="118" height="38" rx="4" fill="#eff6ff" stroke="#1e40af" stroke-width="1.5"/>
+                <text x="267" y="46" text-anchor="middle" font-size="13" font-weight="700" fill="#1e3a8a">分支 A · PR</text>
+
+                <path d="M 128 113 Q 172 184 226 184 L 308 184 Q 350 184 382 122" fill="none" stroke="#b91c1c" stroke-width="2" marker-end="url(#m7r)"/>
+                <rect x="208" y="164" width="118" height="38" rx="4" fill="#fef2f2" stroke="#b91c1c" stroke-width="1.5"/>
+                <text x="267" y="188" text-anchor="middle" font-size="13" font-weight="700" fill="#991b1b">分支 B · Rebase</text>
+
+                <rect x="386" y="78" width="120" height="70" rx="4" fill="#f3f4f6" stroke="#111827" stroke-width="1.6"/>
+                <text x="446" y="106" text-anchor="middle" font-size="13.5" font-weight="700" fill="#111827">Merge Queue</text>
+                <text x="446" y="130" text-anchor="middle" font-size="12" fill="#374151">Base / A / B / A+B</text>
+              </svg>
+            </div>
+
+            <div class="block blue">
+              <h3>APIE 合并规则</h3>
+              <ul class="list">
+                <li><strong>1 人 1 Issue 1 Ready PR</strong>：未过验收不开 PR；挂了修原 PR。</li>
+                <li><strong>文件重叠即拦截</strong>：开放 PR 改同一文件 CI 直接报错。</li>
+                <li><strong>契约先合 + Rebase 重验</strong>：接口先进主干，后续分支 Rebase 后重跑全量门禁。</li>
+                <li><strong>Merge Queue 组合验收</strong>：防 A、B 各自提速但 A+B 互相抵消或回归。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>15 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 12 · POINT 8 ==================== -->
+      <section class="slide" data-chapter="4" data-title="代码全交给 Agent 后，怎么控质量">
+        <div class="slide-head">
+          <div class="eyebrow">10 / 代码质量</div>
+          <h1 class="title">代码全交给 Agent 后，怎么保障质量？</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-2">
+            <div class="block blue">
+              <h3>1. 每个 Submodule 都有契约文档</h3>
+              <ul class="list">
+                <li><strong>仓库总表</strong>：<span class="mono">AGENTS.md</span> / <span class="mono">CLAUDE.md</span> 写清全局不变量。</li>
+                <li><strong>子模块文档</strong>：公共接口、依赖方向、状态归属、最小验证命令。</li>
+                <li><strong>随代码同 PR 更新</strong>：临时日志不进仓库。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>2. 用 Lint 与规则单测取代 Prompt</h3>
+              <ul class="list">
+                <li><strong>静态门禁</strong>：Ruff、rustfmt、Clippy（warnings as errors）。</li>
+                <li><strong>架构写成单测</strong>：自动拦自造 Env、禁 <span class="mono">uv sync</span>、禁动态属性。</li>
+                <li><strong>Schema 防漂移</strong>：后端 Schema 自动生成前端 TS 类型。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="step-bar">
+            <div class="step-cell"><div class="k">01</div><div class="t">格式检查</div><div class="d">Ruff / rustfmt</div></div>
+            <div class="step-cell"><div class="k">02</div><div class="t">静态分析</div><div class="d">Clippy / 动态属性</div></div>
+            <div class="step-cell"><div class="k">03</div><div class="t">规则单测</div><div class="d">禁 Env / 依赖方向</div></div>
+            <div class="step-cell"><div class="k">04</div><div class="t">Schema 同步</div><div class="d">前后端类型对齐</div></div>
+            <div class="step-cell"><div class="k">门禁</div><div class="t">不过直接拦</div><div class="d">不靠口头提醒</div></div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>16 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 13 · POINT 11 ==================== -->
+      <section class="slide" data-chapter="5" data-title="人的作用：当好 Agent 的驾驶员">
+        <div class="slide-head">
+          <div class="eyebrow">11 / 人的角色</div>
+          <h1 class="title">人的作用：成为 AI Agent 的驾驶员</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-3">
+            <div class="block red">
+              <h3>1. 带模型跳出循环</h3>
+              <ul class="list">
+                <li>识别 +1% 噪声死磕或错误假设叠补丁。</li>
+                <li>看全局 Profile 及时喊停、清改动、换思路。</li>
+                <li>拦住绕报错的过度 fallback 代码。</li>
+              </ul>
+            </div>
+
+            <div class="block blue">
+              <h3>2. 守住架构与边界</h3>
+              <ul class="list">
+                <li>定模块归属与唯一状态写入者。</li>
+                <li>决定哪些状态机值得写 Lean。</li>
+                <li>盯紧资源上限、OOM 回滚与跨语言 ABI。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>3. 把控流程与取舍</h3>
+              <ul class="list">
+                <li>审批 Recipe KB 入库 PR。</li>
+                <li>实测偏离预估时修订 Goal 假设。</li>
+                <li>在吞吐、显存、复杂度间做最终拍板。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>17 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 14 · POINT 12 ==================== -->
+      <section class="slide" data-chapter="5" data-title="选对模型，成功一半">
+        <div class="slide-head">
+          <div class="eyebrow">12 / 模型选择</div>
+          <h1 class="title">选对模型，成功一半</h1>
+        </div>
+
+        <div class="body">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th style="width:22%;">任务类型</th>
+                <th style="width:30%;">核心工作</th>
+                <th style="width:24%;">模型选型</th>
+                <th style="width:24%;">关键收益</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>规划 · 根因 · Lean</strong></td>
+                <td>定位复杂 Bug、定优化计划、写 Lean 证明</td>
+                <td><strong>旗舰强推理</strong>（高思考档）</td>
+                <td>一次找对根因，省 10 轮 NPU 压测</td>
+              </tr>
+              <tr>
+                <td><strong>受控代码实现</strong></td>
+                <td>按计划改代码、适配、补单测、修 Lint</td>
+                <td><strong>工具调用稳定的主力模型</strong></td>
+                <td>守文档与 Schema，不顺手改坏别处</td>
+              </tr>
+              <tr>
+                <td><strong>论文初筛与摘要</strong></td>
+                <td>批量抽证据卡、日志分类、格式化</td>
+                <td><strong>低成本快速模型</strong></td>
+                <td>量大，靠 Schema 校验兜底</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="note red">
+            <strong>别在关键环节省 API 费：</strong>跑一次 128K / 32 并发 NPU 压测的集群成本远高于旗舰模型 Token 费；模型版本与思考档同步锁进实验口径。
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"></div>
+          <div>18 / 19</div>
+        </div>
+      </section>
+
+      <!-- ==================== 15 · SUMMARY ==================== -->
+      <section class="slide" data-chapter="5" data-title="总结">
+        <div class="slide-head">
+          <div class="eyebrow">总结</div>
+          <h1 class="title">RSI Infra 核心要点</h1>
+        </div>
+
+        <div class="body">
+          <div class="cols-3">
+            <div class="block blue">
+              <h3>目标与验收</h3>
+              <ul class="list">
+                <li><strong>Goal + Verifier</strong> 是系统核心。</li>
+                <li><strong>Goal</strong>：数学建模 + Lean 预估。</li>
+                <li><strong>负载</strong>：单 Batch + 2×2 矩阵 + AgentX。</li>
+                <li><strong>监控</strong>：时延、均衡、三级存储、NPU、互联。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>知识与正确性</h3>
+              <ul class="list">
+                <li><strong>论文 &amp; KB</strong>：双路沉淀 + PR 门禁 + 逐步 Lean 化。</li>
+                <li><strong>Harness</strong>：节约模型宝贵的注意力。</li>
+                <li><strong>Lean 衔接</strong>：纯 C 下沉 + AST 突变门禁。</li>
+                <li><strong>验证克制</strong>：~20 条通用安全边界，秒级反馈。</li>
+              </ul>
+            </div>
+
+            <div class="block">
+              <h3>协同、质量与人</h3>
+              <ul class="list">
+                <li><strong>协同</strong>：可拆再并行，紧耦合用单 Agent。</li>
+                <li><strong>合并</strong>：契约先合 + Merge Queue 重验。</li>
+                <li><strong>质量</strong>：Submodule 文档 + Lint / 规则单测。</li>
+                <li><strong>人与模型</strong>：人当驾驶员；选对模型成功一半。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="foot">
+          <div class="refs"><span>Q &amp; A</span></div>
+          <div>19 / 19</div>
+        </div>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<!-- Controls -->
+<div class="controls">
+  <button class="cbtn" id="btnPrev">←</button>
+  <span class="ccnt" id="slideCounter">01 / 19</span>
+  <button class="cbtn" id="btnNext">→</button>
+  <button class="cbtn" id="btnOverview">目录</button>
+  <button class="cbtn" id="btnTheme">主题</button>
+  <button class="cbtn" id="btnFull">全屏</button>
+</div>
+
+<!-- Overview Modal -->
+<div class="ov-modal" id="overviewModal">
+  <div class="ov-panel">
+    <div class="ov-head">
+      <h2 style="font-size:16px;font-weight:750;">目录（19 页）</h2>
+      <button class="cbtn" id="btnCloseOv">关闭</button>
+    </div>
+    <div class="ov-grid" id="overviewGrid"></div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const slides = Array.from(document.querySelectorAll('.slide'));
+    const total = slides.length;
+    let current = 0;
+
+    const progressFill = document.getElementById('progressFill');
+    const slideCounter = document.getElementById('slideCounter');
+    const navTabs = Array.from(document.querySelectorAll('.nav-tab'));
+    const overviewModal = document.getElementById('overviewModal');
+    const overviewGrid = document.getElementById('overviewGrid');
+    const pad = (n) => String(n).padStart(2, '0');
+
+    function buildOverview() {
+      overviewGrid.innerHTML = '';
+      slides.forEach((s, idx) => {
+        const btn = document.createElement('button');
+        btn.className = 'ov-item' + (idx === current ? ' current' : '');
+        btn.innerHTML = `<div class="m">${pad(idx + 1)}</div><div class="t">${s.dataset.title || ''}</div>`;
+        btn.addEventListener('click', () => { goTo(idx); overviewModal.classList.remove('open'); });
+        overviewGrid.appendChild(btn);
+      });
+    }
+
+    function goTo(idx) {
+      current = Math.max(0, Math.min(total - 1, idx));
+      slides.forEach((s, i) => s.classList.toggle('active', i === current));
+      slideCounter.textContent = `${pad(current + 1)} / ${pad(total)}`;
+      progressFill.style.width = `${((current + 1) / total) * 100}%`;
+      const activeCh = slides[current].dataset.chapter;
+      navTabs.forEach((t, i) => t.classList.toggle('active', (i === 0 && activeCh === '0b') || String(i) === activeCh));
+      if (location.hash !== `#${current + 1}`) history.replaceState(null, '', `#${current + 1}`);
+    }
+
+    document.getElementById('btnPrev').addEventListener('click', () => goTo(current - 1));
+    document.getElementById('btnNext').addEventListener('click', () => goTo(current + 1));
+    navTabs.forEach((t) => t.addEventListener('click', () => goTo(Number(t.dataset.jump))));
+    document.getElementById('btnOverview').addEventListener('click', () => { buildOverview(); overviewModal.classList.add('open'); });
+    document.getElementById('btnCloseOv').addEventListener('click', () => overviewModal.classList.remove('open'));
+    overviewModal.addEventListener('click', (e) => { if (e.target === overviewModal) overviewModal.classList.remove('open'); });
+
+    function toggleTheme() {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    }
+    document.getElementById('btnTheme').addEventListener('click', toggleTheme);
+    document.getElementById('btnFull').addEventListener('click', () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { overviewModal.classList.remove('open'); return; }
+      if (overviewModal.classList.contains('open')) return;
+      if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); goTo(current + 1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goTo(current - 1); }
+      else if (e.key === 'Home') goTo(0);
+      else if (e.key === 'End') goTo(total - 1);
+      else if (e.key === 'g' || e.key === 'G') { buildOverview(); overviewModal.classList.add('open'); }
+      else if (e.key === 't' || e.key === 'T') toggleTheme();
+      else if (e.key === 'f' || e.key === 'F') document.getElementById('btnFull').click();
+    });
+
+    let touchStartX = 0;
+    document.addEventListener('touchstart', (e) => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].screenX - touchStartX;
+      if (Math.abs(dx) > 50) goTo(current + (dx < 0 ? 1 : -1));
+    }, { passive: true });
+
+    const hashNum = parseInt(location.hash.replace('#', ''), 10);
+    goTo(!isNaN(hashNum) && hashNum >= 1 && hashNum <= total ? hashNum - 1 : 0);
+  })();
+</script>
+</body>
+</html>
