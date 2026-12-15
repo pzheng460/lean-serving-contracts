@@ -1,4 +1,4 @@
-# Restrained Formal Safety Boundaries for Autonomous LLM Serving Optimization: 17 Cross-Framework Lean 4 Contracts
+# Restrained Formal Safety Boundaries for Autonomous LLM Serving Optimization: 10 Flagship Cross-Framework Lean 4 Contracts
 
 **Peter Zheng**  
 *December 2026*
@@ -9,7 +9,7 @@
 
 Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines—iteratively optimizing operators, graph capture, scheduling, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle regressions in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent accuracy corruption, memory leaks, or device hangs that conventional unit tests frequently miss. Conversely, full-engine formal verification is too slow and tightly coupled to framework-private internals, bottlenecking RSI iteration velocity.
 
-We advocate a **restrained formal-boundary methodology**: rather than proving an entire serving engine, we isolate **17 high-signal cross-framework universal safety contracts** in pure, zero-dependency Lean 4 (`v4.36.0`) and couple them to production code via two complementary bridges—(1) compiling pure state machines to freestanding C for hot-path execution, and (2) pluggable AST source-extraction adapters (`adapters/deepinfer.py`, `adapters/vllm.py`) that emit thin refinement bindings reusing the single shared `ServingSafety.lean` proof library (zero engine-specific `.lean` files), validated by **in-memory negative-control mutation testing**. Our 17-theorem reference suite verifies in **2.37 s**, catches **13/13** deliberate mutations, verifies real `DeepInfer` (`0.28 s`, 5/5 mutations) and `vLLM v1` (`0.26 s`, 5/5 mutations) production codebases, and directly covers **8 real historical production bugs** that escaped CI unit tests in `vllm-project/vllm`. Combined with a quantitative wall-clock break-even analysis, we demonstrate that restrained formal verification serves as a sub-10-second accelerator—not a drag—for autonomous systems optimization.
+We advocate a **restrained formal-boundary methodology**: rather than proving an entire serving engine—or accumulating dozens of tautological helper lemmas—we distill **10 flagship cross-framework safety and equivalence theorems** in a single pure, zero-dependency Lean 4 (`v4.36.0`) library (`formal/ServingSafety.lean`): multi-step KV & P/D state-machine invariants, causal Happens-Before partial orders (`Write ≺ Record ≺ Wait ≺ Read`), prefix-cache & speculative-decoding equivalence (`P_out = p`, `S_spec^commit = S_AR`), SWA ring-buffer non-aliasing under arbitrary rollback, and MoE token-identity preservation (`Combine(Dispatch(X)) = X`). We couple this single proof library to production engines via freestanding C lowering and pluggable AST adapters (`adapters/deepinfer.py`, `adapters/vllm.py`, zero engine-specific `.lean` files) that perform verbatim arithmetic AST translation and ordered statement-sequence extraction. Our 10-theorem V2 suite verifies in **2.49 s**, catches **10/10** core mutations, verifies real `DeepInfer` (`0.25 s`, 4/4 mutations including `window_size + 0` and `record/copy` order inversion) and `vLLM v1` (`0.25 s`, 3/3 mutations including `ref_cnt` order inversion), and covers **8 real historical production bugs** in `vllm-project/vllm`.
 
 ---
 
@@ -54,44 +54,33 @@ Finally, for concurrency and cross-process boundaries that static proofs cannot 
 
 ---
 
-## 3. The 17 High-Signal Universal Safety Contracts
+## 3. The 10 Flagship Cross-Framework Safety & Equivalence Contracts
 
-Across modern LLM inference engines (vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes), recurring catastrophic failures cluster into **four universal safety classes** comprising **17 framework-agnostic theorems** (implemented in the single shared proof library `formal/ServingSafety.lean` with zero external dependencies):
+Across modern LLM inference engines (vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes), recurring catastrophic failures reduce to **10 deep, framework-agnostic theorems** in the single shared proof library `formal/ServingSafety.lean`:
 
-### 3.1 Part I: KV Paging, Prefix Cache & Lifecycle (5 Theorems)
-- **`align_exact`**: Upward alignment `((n + a - 1) / a) * a` is simultaneously divisible by `a`, covers `n`, and is minimal (zero wasted blocks).
-- **`paged_slot_roundtrip`**: Paged KV physical addressing `blockId * blockSize + offset` is strictly invertible for `offset < blockSize`, preventing cross-block memory corruption.
-- **`swa_covers_window_and_rollback`**: Sliding-window attention (SWA) and speculative rollback budgets evaluate to `0` when disabled and always cover `window + rollback` when enabled.
-- **`prefix_cache_contiguous_full`**: Prefix-cache reuse hits only contiguous, fully populated (`numTokens = blockSize`) blocks starting from block `0`—preventing gap skipping and partial tail-block corruption.
-- **`kv_lifecycle_safe`**: Physical KV page recycling requires `refCount = 0 ∧ ¬pinned ∧ retirementReceipt = true`; multi-page allocation failing at step `k` atomically rolls back all `k` acquired pages, guaranteeing zero orphan pages.
-
-### 3.2 Part II: Scheduling Progress, Multi-Stream Sync & Async P/D Handoff (7 Theorems)
-- **`chunked_prefill_progress_safe`**: Per-request chunked-prefill scheduling satisfies `computed + scheduled ≤ totalTokens`, finished requests always schedule `0` tokens, and total batch scheduled tokens never exceed `maxBatchedTokens`.
-- **`stream_enter_waits_pending`, `stream_copy_preserves_order`, `stream_exit_drains_all_outputs`**: Side-stream execution (e.g., Context-Parallel KV overlap or async offload) must wait on every pending producer event before reading, preserve FIFO copy order, and drain every recorded output event before the main stream resumes—preventing both stale reads and device hangs.
-- **`batch_exception_no_partial_commit`**: If any item in an asynchronous copy batch fails or mismatches the expected stream, zero partial writes are committed.
-- **`stale_receipt_never_changes_state`**: Late or mismatched-generation P/D completion receipts leave active request state untouched.
-- **`missing_rank_holds_source`**: In distributed P/D KV transfer, if any consumer rank has not completed reading, the producer holds source KV pages.
-
-### 3.3 Part III: Distributed Parallelism & MoE EP Conservation (4 Theorems)
-- **`world_size_covers_mesh`**: Every valid `(pp, dp, tp)` coordinate maps strictly inside `[0, pp·dp·tp)`.
-- **`cp_rank_bijective`**: Interleaved Context-Parallel / Decode-Context-Parallel sharding `(owner, localOffset) ↔ globalPos` is a strict bijection.
-- **`pp_partition_exact`**: Balanced pipeline-parallel layer partitioning is contiguous (`stageEnd r = stageStart (r + 1)`), starts at layer `0`, and covers all `numLayers` with zero gaps or overlaps.
-- **`moe_ep_token_conservation`**: MoE Expert-Parallel All-to-All dispatch bounds every expert by `capacity` and strictly conserves `dispatched + dropped = total routed tokens` (zero silent token loss or buffer OOB).
-
-### 3.4 Part IV: Speculative Decoding Lossless Sampling (1 Theorem)
-- **`spec_lossless_sampling`**: Accepted mass `min(p, q)` never exceeds draft or target mass, and `min(p, q) + max(0, p - q) = p` guarantees lossless equivalence to the target distribution under rejection sampling.
+1. **`kv_address_bijection`**: `alignUp` divisibility, coverage, and minimality, plus `pagedSlot` bijection and strict injectivity (no cross-block aliasing).
+2. **`kv_lifecycle_invariant`**: Multi-step inductive state machine (`PageReachable s0 sn`) over `alloc/touch/pin/startTransfer/transferComplete/release/evict` proving no UAF, double-free, or premature free during in-flight DMA.
+3. **`prefix_cache_equivalence`**: Semantic equivalence showing that reusing valid `cachedKV` and computing only `suffix` yields the exact same KV sequence as full recomputation.
+4. **`swa_rollback_ring_safe`**: For any speculative rollback `r ∈ [0, R]` and ring capacity `cap ≥ W + R`, every post-rollback window position stays in `LiveKV(t)` and maps injectively (`p1 % cap ≠ p2 % cap`) with zero ring aliasing.
+5. **`scheduler_progress_invariant`**: Multi-step chunked-prefill scheduler preserves `computed ≤ total`, respects `budget`, never advances finished requests, and conserves `remaining + scheduled`.
+6. **`async_stream_happens_before`**: Strict index-ordered `Precedes` relation proving `Write(buf) ≺ Record(ev) ≺ Wait(ev) ≺ Read(buf)` (order inversions such as `read` before `wait` are provably rejected).
+7. **`pd_handoff_state_machine`**: Inductive multi-step P/D handoff (`PDReachable`) proving aborted requests never resurrect, stale receipts are ignored, and source KV releases only after *all* consumer ranks `0..N-1` complete.
+8. **`distributed_sharding_bijection`**: 3D `(pp, dp, tp) ↔ globalRank` bounded bijection (`unmeshPP/DP/TP`), interleaved CP/DCP bijection, and balanced PP contiguous full coverage.
+9. **`moe_dispatch_combine_identity`**: Token-identity preservation `moeCombine (moeDispatch X) = X`—catching dropped tokens, duplicated tokens, and identity swaps, not merely count equality.
+10. **`speculative_decoding_equivalence`**: Full discrete rejection-sampling distribution equivalence `P_out(x) = p(x)` (including normalization `Z = S - ∑min(p,q)`, `Z = 0`, and `q_i = 0`) plus rollback state equivalence `S_spec^commit = S_autoregressive`.
 
 ---
 
 ## 4. Empirical Evaluation
 
-### 4.1 Standalone 17-Theorem Suite, Pure Engine Adapters & Mutation Testing
-Using Lean `v4.36.0` on a standard laptop (Apple Silicon) with zero external packages:
-- **Core suite + axiom audit (17/17 theorems):** **2.37 seconds** (zero `sorryAx`, only standard Lean kernel axioms `propext`, `Classical.choice`, `Quot.sound`).
-- **Core in-memory negative-control mutations (13/13 deliberate bugs):** **9.64 seconds**, catching 100% of injected bugs across all four categories (dropped alignment rounding, truncated paged slot offset, omitted SWA rollback budget, partial tail-block prefix-cache reuse, releasing pages without retirement receipt, rescheduling finished requests in chunked prefill, omitted side-stream `wait_event`, partial batch commit on error, stale P/D receipt mutating state, premature source release with missing rank, off-by-one PP stage boundary, MoE EP capacity overflow, inverted speculative residual).
-- **Zero-duplication engine adapters (reusing compiled `ServingSafety.olean`):**
-  - `adapters/deepinfer.py` against `deepseek-ai/DeepInfer`: **7/7** refinement bindings verified in **0.28 s**, **5/5** production AST mutations caught in **1.50 s**.
-  - `adapters/vllm.py` against `vllm-project/vllm` (v1 core): **5/5** refinement bindings verified in **0.26 s**, **5/5** production AST mutations caught in **1.35 s**.
+### 4.1 Standalone 10-Theorem V2 Suite, Semantic AST Adapters & Mutation Testing
+Using Lean `v4.36.0` (Apple Silicon, zero Mathlib):
+- **Core V2 suite + axiom audit (10/10 flagship theorems):** **2.49 seconds** (zero `sorryAx`, standard kernel axioms only).
+- **Core in-memory negative-control mutations (10/10 deliberate bugs):** **11.18 seconds**, catching 100% of injected bugs across all 10 theorems—including order-inversion (`read` before `wait`), premature DMA free, aborted request resurrection, and MoE expert-drop bugs.
+- **Zero-duplication AST adapters (reusing precompiled `ServingSafety.olean`):**
+  - `adapters/deepinfer.py` against `deepseek-ai/DeepInfer`: **4/4** bindings in **0.25 s**, **4/4** mutations caught in **1.07 s** (including verbatim `window_size + 0` and `record_event`/`out.copy_` order inversion).
+  - `adapters/vllm.py` against `vllm-project/vllm` (v1 core): **2/2** bindings in **0.25 s**, **3/3** mutations caught in **0.74 s** (including `ref_cnt += 1` before `free_block_queue.remove` order inversion).
+- **Honest scope of adapters:** Arithmetic formulas are translated verbatim from Python AST into Lean `Nat` terms. Control-flow paths extract ordered intra-method statement sequences rather than full Python operational semantics; zero-gap equivalence on discrete scheduling paths is achieved by lowering Lean directly to freestanding C.
 
 ### 4.2 Historical Production Bug Replay: 8 Real vLLM Incidents
 To test whether our 17 universal contracts correspond to **real bugs that escaped conventional CI unit tests**—rather than synthetic toy mutations—we audited recent production bugfix commits in **vLLM** (`vllm-project/vllm`) and mapped eight high-severity incidents directly to our contracts:

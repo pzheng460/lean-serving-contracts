@@ -1,4 +1,4 @@
-# 面向自主 LLM 推理引擎优化的克制式形式化安全边界：17 条跨框架高含金量 Lean 4 契约
+# 面向自主 LLM 推理引擎优化的克制式形式化安全边界：10 条跨框架旗舰 Lean 4 契约
 
 **Peter Zheng**  
 *2026 年 12 月*
@@ -9,7 +9,7 @@
 
 越来越多的大语言模型（LLM）推理引擎开始引入自主编程智能体（Coding Agent）执行递归自我改进（Recursive Self-Improvement, RSI）——自动迭代优化算子、静态图捕获、批调度与 Prefill/Decode（P/D）分离流水线。虽然 Agent 写代码极快，但在 KV Cache 分页、多流同步、异步 P/D 交接、分布式并行切分或投机解码中的细微缺陷，往往会引发静默精度漂移、慢速显存泄露或多卡真机死锁；这类问题常规单元测试极难拦截。然而，若直接对整个推理引擎做全量形式化验证，又会因为证明缓慢、与框架私有细节强耦合而拖垮 RSI 的迭代速度。
 
-本文提出一套**克制式形式化边界方法论**：不对整套引擎做全量证明，而是用**零外部依赖的纯 Lean 4（`v4.36.0`）**在唯一真源库 `formal/ServingSafety.lean` 中提炼出 **17 条高含金量跨框架通用安全契约**，并通过“两条腿走路”与生产代码衔接——（1）纯离散状态机直接编译成零堆分配纯 C 下沉到热路径执行；（2）硬件与多流路径采用**可插拔纯 AST 适配层**（`adapters/deepinfer.py`、`adapters/vllm.py`，零引擎私有 `.lean` 证明文件，直接复用共享 `ServingSafety.olean`）配合**内存反例突变测试**做秒级外部门禁。实测表明，这套 17 定理核心套件在 **2.37 秒**内完成全量验证与公理审计，拦截 **13/13** 故意注入的反例突变，对接真实 `DeepInfer`（`0.28 s`，5/5 突变拦截）与 `vLLM v1`（`0.26 s`，5/5 突变拦截）源码均秒级通过，并精准覆盖了 **8 个曾逃过 CI 单测的 vLLM 真实线上高危 Bug**；结合墙钟时间盈亏平衡分析，我们证明克制的形式化验证不是 RSI 的拖累，而是能够以秒级开销显著加速自主系统优化的安全底座。
+本文提出一套**克制式形式化边界方法论**：不对整套引擎做全量证明，也不堆砌同义反复的浅层谓词，而是用**零外部依赖的纯 Lean 4（`v4.36.0`）**在唯一真源库 `formal/ServingSafety.lean` 中提炼出 **10 条旗舰级跨框架安全与等价定理**——覆盖多步 KV/PD 状态机不变式、严格下标偏序 Happens-Before（`Write ≺ Record ≺ Wait ≺ Read`）、Prefix Cache 与投机解码全分布/回滚等价（`P_out = p`、`S_spec^commit = S_AR`）、任意回滚下 SWA 环形缓存无覆盖冲突，以及 MoE EP Token 身份守恒（`Combine(Dispatch(X)) = X`）。我们通过纯 C 编译下沉与零重复 AST 适配层（`adapters/deepinfer.py`、`adapters/vllm.py`，零引擎私有 `.lean` 文件，算术原样 AST 翻译 + 语句顺序提取）将这套唯一证明库对接到真实生产代码。实测表明，V2 10 定理核心套件 **2.49 秒**全量验证通过、拦截 **10/10** 核心反例突变；对接真实 `DeepInfer`（`0.25 s`，4/4 突变含 `window_size + 0` 与 `record/copy` 顺序颠倒）与 `vLLM v1`（`0.25 s`，3/3 突变含 `ref_cnt` 顺序颠倒）均秒级拦截，并覆盖 **8 个 vLLM 真实线上高危 Bug**。
 
 ---
 
@@ -54,44 +54,33 @@
 
 ---
 
-## 3. 17 条高含金量跨框架通用安全契约
+## 3. 10 条旗舰级跨框架安全与等价契约（V2）
 
-在现代 LLM 推理引擎（vLLM、SGLang、DeepInfer 及各类生产 NPU/GPU 运行时）中，反复出现的高危灾难性故障高度集中在 **4 大类共 17 条跨框架通用定理**（唯一真源实现见 [`formal/ServingSafety.lean`](../formal/ServingSafety.lean)，零外部依赖）：
+在现代 LLM 推理引擎（vLLM、SGLang、DeepInfer 及生产 NPU/GPU 运行时）中，高危故障收敛为唯一真源库 [`formal/ServingSafety.lean`](../formal/ServingSafety.lean) 中的 **10 条深度定理**：
 
-### 3.1 第一类：KV 分页、前缀缓存与生命周期（5 条）
-- **`align_exact`**：向上对齐公式 `((n + a - 1) / a) * a` 同时满足整除 `a`、覆盖 `n`、且为最小覆盖倍数（零显存浪费）。
-- **`paged_slot_roundtrip`**：Paged KV 寻址 `blockId * blockSize + offset` 在 `offset < blockSize` 时严格可逆，杜绝写串块。
-- **`swa_covers_window_and_rollback`**：滑窗（SWA）与投机回滚预算在关闭时为 `0`，开启时严格覆盖 `window + rollback`。
-- **`prefix_cache_contiguous_full`**：前缀缓存命中只允许从第 `0` 块起连续命中完整填满（`numTokens = blockSize`）的块，杜绝跳块复用与未满尾块污染。
-- **`kv_lifecycle_safe`**：物理 KV 页回收必须同时满足 `refCount = 0 ∧ ¬pinned ∧ retirementReceipt = true`；多页分配在第 `k` 页失败时原子回滚前 `k` 页，保证零孤儿页。
-
-### 3.2 第二类：调度进度、多流 Event 同步与异步 P/D 交接（7 条）
-- **`chunked_prefill_progress_safe`**：单请求满足 `computed + scheduled ≤ totalTokens`，已结束请求必调度 `0` token，单步批调度总 token 严格不超过 `maxBatchedTokens`。
-- **`stream_enter_waits_pending`、`stream_copy_preserves_order`、`stream_exit_drains_all_outputs`**：进入侧流前必等全部前置 producer event，异步拷贝严格保序（FIFO），退出前排空全部 output event 后主计算流才能恢复——同时防读脏与真机死锁。
-- **`batch_exception_no_partial_commit`**：异步拷贝 Batch 中只要有一项出错或 stream 不匹配，零半提交。
-- **`stale_receipt_never_changes_state`**：迟到或 generation 不匹配的 P/D 旧回执绝不改写当前活跃请求状态。
-- **`missing_rank_holds_source`**：分布式 P/D KV 传输中，只要任一消费 rank 未读完，源端 KV 必须继续持有。
-
-### 3.3 第三类：分布式并行切分与 MoE EP 守恒（4 条）
-- **`world_size_covers_mesh`**：任意合法 `(pp, dp, tp)` 坐标严格落在 `[0, pp·dp·tp)` 内。
-- **`cp_rank_bijective`**：交错 CP/DCP 分片 `(owner, localOffset) ↔ globalPos` 严格双射，唯一归属且可逆。
-- **`pp_partition_exact`**：流水线并行层切分相邻阶段无缝衔接（`stageEnd r = stageStart (r + 1)`），从第 `0` 层开始覆盖全部 `numLayers` 层，无空洞无重叠。
-- **`moe_ep_token_conservation`**：MoE EP All-to-All 分发确保每个 expert 接收量不超过 `capacity`，且 `dispatched + dropped = total` 严格守恒（杜绝静默丢 token 与缓冲越界）。
-
-### 3.4 第四类：投机解码无损拒绝采样（1 条）
-- **`spec_lossless_sampling`**：投机接受质量 `min(p, q)` 不超过草稿或目标概率，且满足 `min(p, q) + max(0, p - q) = p`，保证拒绝采样与目标模型分布无损等价。
+1. **`kv_address_bijection`**：`alignUp` 整除 + 覆盖 + 最小性，以及 `pagedSlot` 双射与严格单射无冲突（杜绝跨块踩内存）。
+2. **`kv_lifecycle_invariant`**：覆盖 `alloc/touch/pin/startTransfer/transferComplete/release/evict` 的多步归纳状态机（`PageReachable s0 sn`），证明任意合法操作序列均无 UAF、Double-Free 或 DMA 传输中提前回收。
+3. **`prefix_cache_equivalence`**：语义等价定理——复用合法 `cachedKV` 并仅计算 `suffix` 得到的 KV 序列，与从头重算完全一致。
+4. **`swa_rollback_ring_safe`**：对任意投机回滚长度 `r ∈ [0, R]` 与环形缓存容量 `cap ≥ W + R`，回滚后窗口 `[t - r - W, t - r)` 全部留在 `LiveKV(t)` 中且槽位 `pos % cap` 严格单射无覆盖冲突。
+5. **`scheduler_progress_invariant`**：多步 Chunked Prefill 调度状态机保持 `computed ≤ total`、不超 `budget`、已结束请求不重入，且 `remaining + scheduled` 严格守恒（单调推进）。
+6. **`async_stream_happens_before`**：基于轨迹下标位置的严格偏序 `Precedes`，证明 `Write(buf) ≺ Record(ev) ≺ Wait(ev) ≺ Read(buf)`（将 `wait` 放到 `read` 之后会直接被证伪）。
+7. **`pd_handoff_state_machine`**：多步 P/D 交接状态机（`PDReachable`），证明已取消请求绝不复活、错代旧回执不改状态，且仅当全部消费 rank `0..N-1` 均完成时才允许释放源端 KV。
+8. **`distributed_sharding_bijection`**：3D `(pp, dp, tp) ↔ globalRank` 有界双射逆映射（`unmeshPP/DP/TP`）、交错 CP/DCP 严格双射、以及 PP 均衡无缝全覆盖。
+9. **`moe_dispatch_combine_identity`**：Token 身份守恒 `moeCombine (moeDispatch X) = X`——直接抓出丢 Token、重复 Token 与身份错位，而不只是数个数。
+10. **`speculative_decoding_equivalence`**：完整离散拒绝采样分布等价 `P_out(x) = p(x)`（含归一化常数 `Z = S - ∑min(p,q)`、`Z = 0`、`q_i = 0` 边界）+ 拒绝回滚后状态等价 `S_spec^commit = S_autoregressive`。
 
 ---
 
 ## 4. 实证评估
 
-### 4.1 独立 17 定理套件、零重复纯适配层与反例突变测试
+### 4.1 独立 10 定理 V2 套件、语义 AST 适配层与反例突变测试
 在普通笔记本（Apple Silicon，纯 Lean `v4.36.0`，零 Mathlib）上实测：
-- **核心 17 条定理验证 + 公理审计**：**2.37 秒**（零 `sorryAx`，仅依赖标准内核公理 `propext`、`Classical.choice`、`Quot.sound`）。
-- **13 组内存反例突变测试**：**9.64 秒**，100% 拦截覆盖全部 4 大类的故意破坏（对齐漏加、Paged 槽位截断、SWA 回滚预算漏算、前缀缓存复用未满尾块、无回执释放页、Chunked Prefill 重调已结束请求、侧流漏 `wait_event`、Batch 异常半提交、旧 P/D 回执改状态、缺 rank 提前放源、PP 阶段差 1 越界、MoE EP 超容量越界、投机残差写反）。
-- **零重复纯适配层实测（直接复用预编译 `ServingSafety.olean`，零引擎私有 `.lean` 文件）**：
-  - `adapters/deepinfer.py` 对接真实 `deepseek-ai/DeepInfer`：**7/7** 精化绑定 **0.28 秒**通过，**5/5** 生产源码突变 **1.50 秒**全拦。
-  - `adapters/vllm.py` 对接真实 `vllm-project/vllm`（v1 core）：**5/5** 精化绑定 **0.26 秒**通过，**5/5** 生产源码突变 **1.35 秒**全拦。
+- **核心 10 条旗舰定理验证 + 公理审计**：**2.49 秒**（零 `sorryAx`，仅标准内核公理）。
+- **10 组核心内存反例突变测试**：**11.18 秒**，100% 拦截覆盖全部 10 条定理（含 `read` 在 `wait` 之前的顺序颠倒、DMA 中提前回收、已 abort 请求复活、MoE 丢 expert 等）。
+- **零重复语义 AST 适配层实测（直接复用预编译 `ServingSafety.olean`）**：
+  - `adapters/deepinfer.py` 对接 `deepseek-ai/DeepInfer`：**4/4** 绑定 **0.25 秒**通过，**4/4** 生产源码突变 **1.07 秒**全拦（含 `window_size + 0` 原样翻译证伪、`record_event`/`out.copy_` 顺序颠倒证伪）。
+  - `adapters/vllm.py` 对接 `vllm-project/vllm`（v1 core）：**2/2** 绑定 **0.25 秒**通过，**3/3** 生产源码突变 **0.74 秒**全拦（含 `ref_cnt += 1` 挪到 `remove` 之前的顺序颠倒证伪）。
+- **诚实边界说明**：算术公式由 Python AST 原样翻译为 Lean `Nat` 表达式（无硬编码返回）；控制流路径提取目标方法内的有序语句序列，而非全程序 Python 操作语义验证；纯离散调度路径的零鸿沟等价则通过 Lean 编译下沉为纯 C（`dispatch.inc`、`token_pages.c`）实现。
 
 ### 4.2 真实历史事故回放：8 个 vLLM 线上高危 Bug
 为验证这 17 条通用契约拦截的是**真实逃过 CI 单测的线上高危事故**而非人工构造的玩具样例，我们梳理了开源推理引擎 **vLLM** 的真实 Bugfix 历史，挑出 8 个典型生产事故与对应契约一一映射：

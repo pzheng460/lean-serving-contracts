@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify all 17 high-signal universal LLM-serving safety theorems and run in-memory mutation checks."""
+"""Verify all 10 V2 flagship LLM-serving safety theorems and run in-memory mutation checks."""
 
 from __future__ import annotations
 
@@ -19,105 +19,80 @@ TOOLCHAIN_FILE = FORMAL / "lean-toolchain"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 EXPECTED_THEOREMS = [
-    "align_exact",
-    "paged_slot_roundtrip",
-    "swa_covers_window_and_rollback",
-    "prefix_cache_contiguous_full",
-    "kv_lifecycle_safe",
-    "chunked_prefill_progress_safe",
-    "stream_enter_waits_pending",
-    "stream_copy_preserves_order",
-    "stream_exit_drains_all_outputs",
-    "batch_exception_no_partial_commit",
-    "stale_receipt_never_changes_state",
-    "missing_rank_holds_source",
-    "world_size_covers_mesh",
-    "cp_rank_bijective",
-    "pp_partition_exact",
-    "moe_ep_token_conservation",
-    "spec_lossless_sampling",
+    "kv_address_bijection",
+    "kv_lifecycle_invariant",
+    "prefix_cache_equivalence",
+    "swa_rollback_ring_safe",
+    "scheduler_progress_invariant",
+    "async_stream_happens_before",
+    "pd_handoff_state_machine",
+    "distributed_sharding_bijection",
+    "moe_dispatch_combine_identity",
+    "speculative_decoding_equivalence",
 ]
 
 # Deliberate in-memory counterexamples (never written to the checkout),
-# including named reproductions of real historical vLLM production bugs.
+# covering every flagship theorem including order-inversion and token-swap bugs.
 MUTATIONS = [
     (
         "vllm_28951_partial_block_align",
         "def alignUp (n a : Nat) : Nat :=\n  ((n + a - 1) / a) * a",
         "def alignUp (n a : Nat) : Nat :=\n  (n / a) * a",
-        "align_exact",
+        "kv_address_bijection",
     ),
     (
-        "broken_paged_slot",
-        "def pagedSlot (blockId blockSize offset : Nat) : Nat :=\n  blockId * blockSize + offset",
-        "def pagedSlot (blockId blockSize offset : Nat) : Nat :=\n  blockId * blockSize",
-        "paged_slot_roundtrip",
+        "vllm_32255_premature_kv_free_during_dma",
+        "(decide (s.refCount - 1 = 0) && !s.pinned && decide (s.inFlightTransfers = 0))",
+        "(decide (s.refCount - 1 = 0) && !s.pinned)",
+        "kv_lifecycle_invariant",
     ),
     (
-        "vllm_30887_swa_window_boundary",
-        "if enabled then window + rollback else 0",
-        "if enabled then window else 0",
-        "swa_covers_window_and_rollback",
+        "prefix_cache_corrupted_concat",
+        "cachedKV ++ evalPrefix stepFn cachedPref suffix",
+        "evalPrefix stepFn cachedPref suffix",
+        "prefix_cache_equivalence",
     ),
     (
-        "prefix_cache_reuse_partial_tail_block",
-        "if b.matched && decide (b.numTokens = blockSize) then",
-        "if b.matched then",
-        "prefix_cache_contiguous_full",
+        "vllm_30887_swa_ring_too_small",
+        "t - cap ≤ pos ∧ pos < t",
+        "t - (cap - 1) ≤ pos ∧ pos < t",
+        "swa_rollback_ring_safe",
     ),
     (
-        "vllm_32255_premature_kv_free_without_receipt",
-        "decide (refCount = 0) && !pinned && retirementReceipt",
-        "decide (refCount = 0) && !pinned",
-        "kv_lifecycle_safe",
+        "scheduler_reschedule_finished_req",
+        "if r.finished then 0 else min budget (r.total - r.computed)",
+        "min budget (r.total - r.computed)",
+        "scheduler_progress_invariant",
     ),
     (
-        "chunked_prefill_reschedule_finished_req",
-        "if r.finished then 0 else min budget (r.totalTokens - r.computedTokens)",
-        "min budget (r.totalTokens - r.computedTokens)",
-        "chunked_prefill_progress_safe",
+        "vllm_34866_28430_wait_after_read_order_inversion",
+        "pre ++ [.write buf, .record ev] ++ mid ++ [.wait ev, .read buf] ++ post",
+        "pre ++ [.write buf, .record ev] ++ mid ++ [.read buf, .wait ev] ++ post",
+        "async_stream_happens_before",
     ),
     (
-        "vllm_34866_28430_missing_stream_event_sync",
-        "pendingEvents.map StreamOp.wait ++ body",
-        "body",
-        "stream_enter_waits_pending",
-    ),
-    (
-        "partial_batch_commit_on_error",
-        "if items.all (fun it => decide (it.streamId = expectedStream) && it.ok) then\n    items.length\n  else\n    0",
-        "items.length",
-        "batch_exception_no_partial_commit",
-    ),
-    (
-        "vllm_33377_stale_abort_receipt_double_free",
-        "if receiptGen = s.generation then { s with ready := true } else s",
-        "{ s with ready := true }",
-        "stale_receipt_never_changes_state",
-    ),
-    (
-        "release_source_with_missing_rank",
-        "if rankDone.all id then .release else .hold",
-        ".release",
-        "missing_rank_holds_source",
+        "vllm_33377_aborted_req_resurrected_by_receipt",
+        "s.aborted = false → receiptGen = s.generation →",
+        "receiptGen = s.generation →",
+        "pd_handoff_state_machine",
     ),
     (
         "broken_pp_stage_boundary",
-        "stageStart numLayers ppSize rank + base + (if rank < extra then 1 else 0)",
-        "stageStart numLayers ppSize rank + base",
-        "pp_partition_exact",
+        "stageStart numLayers ppSize rank + (numLayers / ppSize) +\n    (if rank < numLayers % ppSize then 1 else 0)",
+        "stageStart numLayers ppSize rank + (numLayers / ppSize)",
+        "distributed_sharding_bijection",
     ),
     (
-        "moe_ep_silent_token_drop_overflow",
-        "expertCounts.map (fun c => min c capacity)",
-        "expertCounts",
-        "moe_ep_token_conservation",
+        "moe_dispatch_drops_expert_zero",
+        "(List.range numExperts).map (fun e => xs.filter (fun t => decide (t.expert = e)))",
+        "(List.range numExperts).map (fun e => xs.filter (fun t => decide (t.expert = e + 1)))",
+        "moe_dispatch_combine_identity",
     ),
     (
         "vllm_23829_29845_spec_residual_drift",
-        "def residualMass (p q : Nat) : Nat := p - q",
-        "def residualMass (p q : Nat) : Nat := q - p",
-        "spec_lossless_sampling",
+        "min p_i q_i + if Z = 0 then 0 else (Z * (p_i - q_i)) / Z",
+        "min p_i q_i + if Z = 0 then 0 else (Z * (q_i - p_i)) / Z",
+        "speculative_decoding_equivalence",
     ),
 ]
 
@@ -221,7 +196,7 @@ def main() -> None:
 
     dt_clean = verify_clean(lean)
     print(
-        f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} universal theorems verified "
+        f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} V2 flagship theorems verified "
         f"(zero sorryAx, standard axioms only) in {dt_clean:.2f}s"
     )
     if args.mutation_check:
