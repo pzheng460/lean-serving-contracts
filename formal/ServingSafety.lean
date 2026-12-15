@@ -1,21 +1,31 @@
 /-!
-# ServingSafety (V3): Proof-Carrying Optimization Framework for LLM Serving
+# ServingSafety (V4): Proof-Carrying Optimization Framework for LLM Serving
 
 Zero-dependency Lean 4 (`v4.36.0`, zero Mathlib) formalization of a
-**Proof-Carrying Optimization** foundation for autonomous LLM serving
-optimization (RSI). Rather than checking shallow predicates, V3 establishes
-one composable transformation principle plus **5 flagship theorems**:
+**Proof-Carrying Optimization** framework for autonomous LLM serving
+optimization (RSI). V4 delivers:
 
   0. `verified_transformation_sound`   — Composable optimization soundness (`Legal(T) ⇒ ⟦T(P)⟧ = ⟦P⟧`)
-  1. `memory_safety_and_reclaimability`— Address bijection + KV lifecycle safety & **liveness/reclaimability** + SWA **necessary & sufficient** ring bound (`RollbackSafe ⇔ C ≥ W + R`)
-  2. `cache_reuse_equivalence`         — Protocol-derived `ValidCacheHit ⇒ cached ≡ recompute` + multi-step scheduler **strict progress & termination**
-  3. `concurrent_execution_equivalence`— True multi-stream HB DAG (`ProgramOrder ∪ Sync`) ⇒ **race-free interleaving determinism** + generation-scoped P/D ownership protocol
-  4. `distributed_execution_equivalence`— Full two-sided 3D/CP/PP sharding bijection (`g∘f = id ∧ f∘g = id`) + **Top-K weighted MoE EP computation equivalence** (`F_EP(X) = ∑ w_j E_{e_j}(x)`)
-  5. `speculative_decoding_equivalence`— Normalized rejection-sampling distribution (`∑p = ∑q = S`, `P_out = p`) + **causal `evalPrefix` KV rollback equivalence** (`S_spec^commit = S_AR`)
+                                         with concrete `VerifiedTransform` instances for Rules 2–5
+                                         and `composed_serving_pipeline_sound`
+  1. `memory_safety_and_reclaimability`— Address bijection + KV lifecycle Safety & Reclaimability
+                                         + necessary & sufficient SWA ring bound (`RollbackSafe ⇔ C ≥ W + R`)
+  2. `cache_reuse_equivalence`         — Protocol-derived `ValidCacheHit ⇒ cached ≡ recompute`
+                                         + multi-step scheduler strict progress & termination
+  3. `concurrent_execution_equivalence`— **General multi-writer** HB DAG (`(PO ∪ SW)+`) determinism:
+                                         under `Conflict(e1,e2) ⇒ HB e1 e2 ∨ HB e2 e1`, ANY two
+                                         valid duplicate-free interleavings yield identical final memory
+                                         and identical read observations + generation-scoped P/D ownership
+  4. `distributed_execution_equivalence`— Full two-sided 3D mesh & CP/DCP bijections (`g∘f = id ∧ f∘g = id`)
+                                         + PP exact partition
+                                         + **Collective rewrite** `AllGather (ReduceScatter X) = AllReduce X`
+                                         + Top-K weighted MoE EP computation equivalence (`∑ w_j E_{e_j}(x)`)
+  5. `speculative_decoding_equivalence`— Normalized rejection sampling (`∑p = ∑q`, `P_out = p`)
+                                         + **Unified Stateful Rollback** `Rollback(Advance(S, D), m) = Advance(S, D_{:m})`
+                                           covering Attention KV, SWA Ring, and non-truncatable GDN/Mamba/Compressor states
 
 All theorems pass `#print axioms` with zero `sorryAx` and zero custom axioms.
-Paired with `formal/Counterexamples.lean`, which formally proves `¬Contract(F_mutated)`
-for concrete broken variants instead of relying solely on proof-script failures.
+Paired with `formal/Counterexamples.lean` (`Prove(¬Contract(F_mutated))`).
 -/
 
 namespace ServingSafety
@@ -47,15 +57,9 @@ theorem verified_transformation_sound {Prog Dom Out : Type} (eval : Prog → Dom
 
 /-! ## 1. Memory Safety, Reclaimability & SWA Tight Ring Bound -/
 
-/-- Round `n` up to the nearest multiple of `a` (for `a > 0`). -/
-def alignUp (n a : Nat) : Nat :=
-  ((n + a - 1) / a) * a
+def alignUp (n a : Nat) : Nat := ((n + a - 1) / a) * a
+def pagedSlot (blockId blockSize offset : Nat) : Nat := blockId * blockSize + offset
 
-/-- Paged KV physical slot address from `(blockId, offset)`. -/
-def pagedSlot (blockId blockSize offset : Nat) : Nat :=
-  blockId * blockSize + offset
-
-/-- State of a physical KV page across alloc, ref-counting, pinning, and async DMA. -/
 structure PageState where
   allocated : Bool
   refCount : Nat
@@ -64,15 +68,9 @@ structure PageState where
   inFreeQueue : Bool
   deriving DecidableEq
 
-/-- Predicate: page is allocated and holds zero active refs, pins, or in-flight DMA. -/
 def canRecyclePage (refCount : Nat) (pinned : Bool) (inFlight : Nat) : Bool :=
   decide (refCount = 0) && !pinned && decide (inFlight = 0)
 
-/-- Combined Safety + Reclaimability (No-Leak) invariant:
-    1. Unallocated pages have zero refs, pins, and in-flight DMA, and are not in free queue.
-    2. Pages in the free queue have zero refs, pins, and in-flight DMA (no premature free / UAF).
-    3. **Reclaimability (Liveness)**: every allocated page with zero refs, unpinned, and zero
-       in-flight DMA MUST be in `inFreeQueue` so it can be reclaimed (fixes the transfer-then-release leak). -/
 def PageSafeAndReclaimable (s : PageState) : Prop :=
   (s.allocated = false → s.refCount = 0 ∧ s.pinned = false ∧ s.inFlightTransfers = 0 ∧ s.inFreeQueue = false) ∧
   (s.inFreeQueue = true → s.allocated = true ∧ s.refCount = 0 ∧ s.pinned = false ∧ s.inFlightTransfers = 0) ∧
@@ -116,25 +114,15 @@ inductive PageReachable : PageState → PageState → Prop where
   | refl (s : PageState) : PageReachable s s
   | step {s1 s2 s3 : PageState} : PageStep s1 s2 → PageReachable s2 s3 → PageReachable s1 s3
 
-/-- Live KV interval in a ring buffer of capacity `cap` after writing `t` tokens. -/
-def InLiveRing (t cap pos : Nat) : Prop :=
-  t - cap ≤ pos ∧ pos < t
+def InLiveRing (t cap pos : Nat) : Prop := t - cap ≤ pos ∧ pos < t
 
-/-- SWA ring-buffer rollback safety across all cursors `t ≥ R`, all rollbacks `r ≤ R`,
-    and all post-rollback window positions `[t - r - W, t - r)`:
-    every needed KV is live AND maps injectively without ring aliasing. -/
 def SWARollbackSafe (cap W R : Nat) : Prop :=
   ∀ (t r : Nat), r ≤ R → r ≤ t →
     (∀ pos, t - r - W ≤ pos → pos < t - r → InLiveRing t cap pos) ∧
     (∀ p1 p2, t - r - W ≤ p1 → p1 < t - r → t - r - W ≤ p2 → p2 < t - r →
       p1 % cap = p2 % cap → p1 = p2)
 
-/-- 1. Flagship Memory Safety, Reclaimability & Tight SWA Ring Bound:
-    (a) `alignUp` exactness + `pagedSlot` bijection & injectivity;
-    (b) Multi-step KV lifecycle preserves both Safety (no UAF/double-free/DMA-race)
-        AND Reclaimability (zero leaked idle pages);
-    (c) **Necessary and Sufficient** SWA ring bound (for `0 < W`):
-        `SWARollbackSafe cap W R ↔ W + R ≤ cap`. -/
+/-- 1. Flagship Memory Safety, Reclaimability & Tight SWA Ring Bound (`SWARollbackSafe ↔ W + R ≤ cap`). -/
 theorem memory_safety_and_reclaimability
     (n a b1 b2 B o1 o2 cap W R : Nat)
     (ha : 0 < a) (ho1 : o1 < B) (ho2 : o2 < B) (hW : 0 < W)
@@ -146,8 +134,7 @@ theorem memory_safety_and_reclaimability
     (SWARollbackSafe cap W R ↔ W + R ≤ cap) := by
   have hB : 0 < B := Nat.lt_of_le_of_lt (Nat.zero_le _) ho1
   have hround : ∀ b o, o < B → pagedSlot b B o / B = b ∧ pagedSlot b B o % B = o := by
-    intro b o ho
-    unfold pagedSlot
+    intro b o ho; unfold pagedSlot
     have hdiv : (b * B + o) / B = b + o / B := by
       rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hB, Nat.add_comm]
     have hmod : (b * B + o) % B = o % B := by
@@ -172,18 +159,11 @@ theorem memory_safety_and_reclaimability
         refine ⟨(fun h => by rw [halloc] at h; cases h), ?_, ?_⟩
         · intro hq
           cases hprev : x.inFreeQueue with
-          | true =>
-            obtain ⟨ha', hr', _, ht'⟩ := hx.2.1 hprev
-            exact ⟨ha', hr', rfl, ht'⟩
+          | true => obtain ⟨ha', hr', _, ht'⟩ := hx.2.1 hprev; exact ⟨ha', hr', rfl, ht'⟩
           | false =>
-            rw [hprev, Bool.false_or] at hq
-            unfold canRecyclePage at hq
-            simp at hq
+            rw [hprev, Bool.false_or] at hq; unfold canRecyclePage at hq; simp at hq
             exact ⟨halloc, hq.1, rfl, hq.2⟩
-        · intro _ hr _ ht
-          dsimp only at hr ht ⊢
-          unfold canRecyclePage
-          simp [hr, ht]
+        · intro _ hr _ ht; dsimp only at hr ht ⊢; unfold canRecyclePage; simp [hr, ht]
       | startTransfer halloc hnf =>
         exact ⟨(fun h => by rw [halloc] at h; cases h),
                (fun h => by rw [hnf] at h; cases h),
@@ -192,44 +172,26 @@ theorem memory_safety_and_reclaimability
         refine ⟨(fun h => by rw [halloc] at h; cases h), ?_, ?_⟩
         · intro hq
           cases hprev : x.inFreeQueue with
-          | true =>
-            obtain ⟨ha', hr', hp', ht'⟩ := hx.2.1 hprev
-            exact ⟨ha', hr', hp', by omega⟩
+          | true => obtain ⟨ha', hr', hp', ht'⟩ := hx.2.1 hprev; exact ⟨ha', hr', hp', by omega⟩
           | false =>
-            rw [hprev, Bool.false_or] at hq
-            unfold canRecyclePage at hq
+            rw [hprev, Bool.false_or] at hq; unfold canRecyclePage at hq
             cases hp : x.pinned with
             | true => simp [hp] at hq
-            | false =>
-              simp [hp] at hq
-              exact ⟨halloc, hq.1, rfl, hq.2⟩
-        · intro _ hr hp ht
-          dsimp only at hr hp ht ⊢
-          unfold canRecyclePage
-          simp [hr, hp, ht]
+            | false => simp [hp] at hq; exact ⟨halloc, hq.1, rfl, hq.2⟩
+        · intro _ hr hp ht; dsimp only at hr hp ht ⊢; unfold canRecyclePage; simp [hr, hp, ht]
       | release halloc _ =>
         refine ⟨(fun h => by rw [halloc] at h; cases h), ?_, ?_⟩
         · intro hq
           cases hprev : x.inFreeQueue with
-          | true =>
-            obtain ⟨_, hr', _, _⟩ := hx.2.1 hprev
-            omega
+          | true => obtain ⟨_, hr', _, _⟩ := hx.2.1 hprev; omega
           | false =>
-            rw [hprev, Bool.false_or] at hq
-            unfold canRecyclePage at hq
+            rw [hprev, Bool.false_or] at hq; unfold canRecyclePage at hq
             cases hp : x.pinned with
             | true => simp [hp] at hq
-            | false =>
-              simp [hp] at hq
-              exact ⟨halloc, hq.1, rfl, hq.2⟩
-        · intro _ hr hp ht
-          dsimp only at hr hp ht ⊢
-          unfold canRecyclePage
-          simp [hr, hp, ht]
+            | false => simp [hp] at hq; exact ⟨halloc, hq.1, rfl, hq.2⟩
+        · intro _ hr hp ht; dsimp only at hr hp ht ⊢; unfold canRecyclePage; simp [hr, hp, ht]
       | evict _ _ =>
-        exact ⟨(fun _ => ⟨rfl, rfl, rfl, rfl⟩),
-               (fun h => by cases h),
-               (fun h => by cases h)⟩
+        exact ⟨(fun _ => ⟨rfl, rfl, rfl, rfl⟩), (fun h => by cases h), (fun h => by cases h)⟩
     induction hreach with
     | refl _ => exact h0
     | step hs _ ih => exact ih (hstep h0 hs)
@@ -240,31 +202,25 @@ theorem memory_safety_and_reclaimability
     have hlt := Nat.mod_lt (n + a - 1) ha
     have hmul : a * ((n + a - 1) / a) = ((n + a - 1) / a) * a := Nat.mul_comm _ _
     omega
-  · intro m hcov hdiv
-    unfold alignUp
+  · intro m hcov hdiv; unfold alignUp
     have hm : m = a * (m / a) := by have := Nat.div_add_mod m a; omega
     have hle : n + a - 1 < a * (m / a + 1) := by rw [Nat.mul_add, Nat.mul_one]; omega
     have hdivle : (n + a - 1) / a ≤ m / a := by have := Nat.div_lt_of_lt_mul hle; omega
     have hmul : ((n + a - 1) / a) * a ≤ (m / a) * a := Nat.mul_le_mul_right a hdivle
     rw [Nat.mul_comm] at hm; omega
   · intro heq
-    have h1 := hround b1 o1 ho1
-    have h2 := hround b2 o2 ho2
+    have h1 := hround b1 o1 ho1; have h2 := hround b2 o2 ho2
     exact ⟨by rw [← h1.1, ← h2.1, heq], by rw [← h1.2, ← h2.2, heq]⟩
   · constructor
-    · -- Necessity: SWARollbackSafe cap W R → W + R ≤ cap
-      intro hsafe
+    · intro hsafe
       have hinst := (hsafe (W + R) R (Nat.le_refl R) (by omega)).1 0 (by omega) (by omega)
-      unfold InLiveRing at hinst
-      omega
-    · -- Sufficiency: W + R ≤ cap → SWARollbackSafe cap W R
-      intro hcap t r hr ht
+      unfold InLiveRing at hinst; omega
+    · intro hcap t r hr ht
       refine ⟨fun pos hlo hhi => ⟨by omega, by omega⟩, ?_⟩
       intro p1 p2 h1lo h1hi h2lo h2hi hmod
       have hlt_eq : ∀ x y : Nat, x ≤ y → y - x < cap → x % cap = y % cap → x = y := by
         intro x y hle hgap hmeq
-        have hdx := Nat.div_add_mod x cap
-        have hdy := Nat.div_add_mod y cap
+        have hdx := Nat.div_add_mod x cap; have hdy := Nat.div_add_mod y cap
         have hqle : x / cap ≤ y / cap := Nat.div_le_div_right hle
         by_cases hq : y / cap ≤ x / cap
         · have hqeq : x / cap = y / cap := by omega
@@ -278,14 +234,12 @@ theorem memory_safety_and_reclaimability
 
 /-! ## 2. Cache Reuse Equivalence & Multi-Step Scheduler Termination -/
 
-/-- Cache metadata key (model version, LoRA adapter ID, quantization format). -/
 structure CacheMeta where
   modelVer : Nat
   loraId : Nat
   quantFmt : Nat
   deriving DecidableEq
 
-/-- Left-to-right causal KV computation parameterized by `CacheMeta`. -/
 def evalPrefix {Token KV : Type} (stepFn : CacheMeta → List Token → Token → KV)
     (cm : CacheMeta) (hist : List Token) : List Token → List KV
   | [] => []
@@ -300,10 +254,8 @@ private theorem evalPrefix_append {Token KV : Type}
   | nil => simp [evalPrefix]
   | cons t ts ih =>
     simp only [List.cons_append, evalPrefix, List.cons_eq_cons, true_and]
-    rw [ih (hist ++ [t]), List.append_assoc]
-    rfl
+    rw [ih (hist ++ [t]), List.append_assoc]; rfl
 
-/-- Prefix-cache store holding `(cm, prefixTokens, cachedKV)` entries. -/
 structure CacheEntry (Token KV : Type) where
   cm : CacheMeta
   pref : List Token
@@ -328,7 +280,6 @@ def lookupCache {Token KV : Type} [DecidableEq Token]
     (store : List (CacheEntry Token KV)) (cm : CacheMeta) (pref : List Token) : Option (List KV) :=
   (store.find? (fun e => decide (e.cm = cm) && decide (e.pref = pref))).map (·.kv)
 
-/-- Multi-step chunked-prefill scheduler state & termination. -/
 structure ReqState where
   total : Nat
   computed : Nat
@@ -341,7 +292,6 @@ def SchedSafe (reqs : List ReqState) : Prop := ∀ r ∈ reqs, ReqSafe r
 def grantTokens (r : ReqState) (budget : Nat) : Nat :=
   if r.finished then 0 else min budget (r.total - r.computed)
 
-/-- Active remaining tokens (counting only unfinished requests). -/
 def activeRemaining : List ReqState → Nat
   | [] => 0
   | r :: rest => (if r.finished then 0 else r.total - r.computed) + activeRemaining rest
@@ -363,8 +313,7 @@ def runSteps : Nat → Nat → List ReqState → List ReqState
 
 private theorem stepBatch_props (budget : Nat) (reqs : List ReqState) (hsafe : SchedSafe reqs) :
     let (nextReqs, scheduled) := stepBatch budget reqs
-    SchedSafe nextReqs ∧
-    scheduled ≤ budget ∧
+    SchedSafe nextReqs ∧ scheduled ≤ budget ∧
     activeRemaining nextReqs + scheduled = activeRemaining reqs ∧
     (0 < activeRemaining reqs → 0 < budget → 0 < scheduled) := by
   induction reqs generalizing budget with
@@ -381,8 +330,7 @@ private theorem stepBatch_props (budget : Nat) (reqs : List ReqState) (hsafe : S
     have hih := ih (budget - grantTokens r budget) hrest
     dsimp only [stepBatch] at hih ⊢
     rcases hpair : stepBatch (budget - grantTokens r budget) rest with ⟨rest', usedRest⟩
-    rw [hpair] at hih
-    dsimp only at hih ⊢
+    rw [hpair] at hih; dsimp only at hih ⊢
     refine ⟨?_, by omega, ?_, ?_⟩
     · intro x hx
       simp only [List.mem_cons] at hx
@@ -405,27 +353,16 @@ private theorem stepBatch_props (budget : Nat) (reqs : List ReqState) (hsafe : S
       | true =>
         have hg : grantTokens r budget = 0 := by simp [grantTokens, hf]
         simp [hf] at hrem
-        have hpos := hih.2.2.2 hrem (by omega)
-        omega
+        have hpos := hih.2.2.2 hrem (by omega); omega
       | false =>
         by_cases hrt : 0 < r.total - r.computed
-        · have hg : 0 < grantTokens r budget := by
-            unfold grantTokens; simp [hf]; omega
+        · have hg : 0 < grantTokens r budget := by unfold grantTokens; simp [hf]; omega
           omega
-        · have hg : grantTokens r budget = 0 := by
-            unfold grantTokens; simp [hf]; omega
+        · have hg : grantTokens r budget = 0 := by unfold grantTokens; simp [hf]; omega
           simp [hf] at hrem
-          have hpos := hih.2.2.2 (by omega) (by omega)
-          omega
+          have hpos := hih.2.2.2 (by omega) (by omega); omega
 
-/-- 2. Flagship Cache Reuse Equivalence & Multi-Step Scheduler Termination:
-    (a) After ANY sequence of cache `insert`/`invalidateModel` operations starting from
-        an empty cache, any `lookupCache` hit `some kv` is provably valid and yields
-        `kv ++ evalPrefix stepFn meta pref suffix = evalPrefix stepFn meta [] (pref ++ suffix)`
-        (no assumed `hvalid`!);
-    (b) Finished requests always receive `0` tokens, every positive-budget step strictly
-        decreases `activeRemaining`, and within `k ≤ activeRemaining reqs` steps all
-        requests terminate (`activeRemaining = 0`). -/
+/-- 2. Flagship Cache Reuse Equivalence & Multi-Step Scheduler Termination. -/
 theorem cache_reuse_equivalence {Token KV : Type} [DecidableEq Token]
     (stepFn : CacheMeta → List Token → Token → KV)
     (ops : List (CacheOp Token)) (cm : CacheMeta) (pref suffix : List Token)
@@ -442,28 +379,18 @@ theorem cache_reuse_equivalence {Token KV : Type} [DecidableEq Token]
       induction ops with
       | nil => intro s hs; exact hs
       | cons op rest ih =>
-        intro s hs
-        simp only [List.foldl_cons]
-        apply ih
+        intro s hs; simp only [List.foldl_cons]; apply ih
         cases op with
         | insert m p =>
-          intro e he
-          simp only [applyCacheOp, List.mem_cons] at he
-          cases he with
-          | inl h => subst h; rfl
-          | inr h => exact hs e h
+          intro e he; simp only [applyCacheOp, List.mem_cons] at he
+          cases he with | inl h => subst h; rfl | inr h => exact hs e h
         | invalidateModel v =>
-          intro e he
-          simp only [applyCacheOp, List.mem_filter] at he
-          exact hs e he.1
+          intro e he; simp only [applyCacheOp, List.mem_filter] at he; exact hs e he.1
     exact hfold [] (fun _ h => by cases h)
   have hterm : ∀ (n : Nat) (q : List ReqState),
       SchedSafe q → activeRemaining q ≤ n → ∃ k, activeRemaining (runSteps k budget q) = 0 := by
-    intro n
-    induction n with
-    | zero =>
-      intro q _ hle
-      exact ⟨0, by simp [runSteps]; omega⟩
+    intro n; induction n with
+    | zero => intro q _ hle; exact ⟨0, by simp [runSteps]; omega⟩
     | succ m ih =>
       intro q hsq hle
       by_cases hz : activeRemaining q = 0
@@ -471,15 +398,12 @@ theorem cache_reuse_equivalence {Token KV : Type} [DecidableEq Token]
       · have hpos : 0 < activeRemaining q := Nat.pos_of_ne_zero hz
         have hstep := stepBatch_props budget q hsq
         rcases hp : stepBatch budget q with ⟨q', used⟩
-        rw [hp] at hstep
-        dsimp only at hstep
+        rw [hp] at hstep; dsimp only at hstep
         have hused : 0 < used := hstep.2.2.2 hpos hbud
-        have hdec : activeRemaining q' ≤ m := by omega
-        obtain ⟨k, hk⟩ := ih q' hstep.1 hdec
+        obtain ⟨k, hk⟩ := ih q' hstep.1 (by omega)
         exact ⟨k + 1, by simp [runSteps, hp, hk]⟩
   refine ⟨?_, by simp [grantTokens, hfin], hterm (activeRemaining reqs) reqs hsafe (Nat.le_refl _)⟩
-  intro kv hlook
-  unfold lookupCache at hlook
+  intro kv hlook; unfold lookupCache at hlook
   cases hfind : (ops.foldl (applyCacheOp stepFn) []).find?
       (fun e => decide (e.cm = cm) && decide (e.pref = pref)) with
   | none => simp [hfind] at hlook
@@ -488,12 +412,10 @@ theorem cache_reuse_equivalence {Token KV : Type} [DecidableEq Token]
     have hmem := List.mem_of_find?_eq_some hfind
     have hpred := List.find?_some hfind
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hpred
-    have heq_kv := hwf entry hmem
-    rw [← hlook, heq_kv, hpred.1, hpred.2, evalPrefix_append, List.nil_append]
+    rw [← hlook, hwf entry hmem, hpred.1, hpred.2, evalPrefix_append, List.nil_append]
 
-/-! ## 3. Concurrent Execution Equivalence (HB DAG Determinism + Generation P/D Protocol) -/
+/-! ## 3. General Multi-Writer Concurrent Execution Equivalence & Generation P/D Protocol -/
 
-/-- A concurrent event on a specific stream operating on buffer `buf` or event `ev`. -/
 inductive StreamAction where
   | write (buf val : Nat)
   | read (buf : Nat)
@@ -508,31 +430,54 @@ structure StreamEvent where
   action : StreamAction
   deriving DecidableEq
 
-/-- Direct Happens-Before edges:
-    (1) Program Order within the same stream (`e1.stream = e2.stream ∧ e1.seq < e2.seq`);
-    (2) Synchronizes-With across streams (`e1 = record ev` and `e2 = wait ev`). -/
+/-- Buffer conflict predicate (W-W, W-R, and R-W on the same buffer `buf`). -/
+def isWriteTo (buf : Nat) (e : StreamEvent) : Bool :=
+  match e.action with
+  | .write b _ => decide (b = buf)
+  | _ => false
+
+def isAccessTo (buf : Nat) (e : StreamEvent) : Bool :=
+  match e.action with
+  | .write b _ => decide (b = buf)
+  | .read b => decide (b = buf)
+  | _ => false
+
+def Conflicts (e1 e2 : StreamEvent) : Prop :=
+  ∃ buf, isAccessTo buf e1 = true ∧ isAccessTo buf e2 = true ∧
+    (isWriteTo buf e1 = true ∨ isWriteTo buf e2 = true)
+
 inductive HBEdge : StreamEvent → StreamEvent → Prop where
   | progOrder {e1 e2 : StreamEvent} :
       e1.stream = e2.stream → e1.seq < e2.seq → HBEdge e1 e2
   | syncWith {e1 e2 : StreamEvent} {ev : Nat} :
       e1.action = .record ev → e2.action = .wait ev → HBEdge e1 e2
 
-/-- Transitive Happens-Before relation `HB e1 e2`. -/
-inductive HB : StreamEvent → StreamEvent → Prop where
-  | base {e1 e2 : StreamEvent} : HBEdge e1 e2 → HB e1 e2
-  | trans {e1 e2 e3 : StreamEvent} : HB e1 e2 → HB e2 e3 → HB e1 e3
+/-- Transitive Happens-Before relation scoped to edges within `events`
+    (prevents phantom edges through non-existent record/wait events). -/
+inductive HB (events : List StreamEvent) : StreamEvent → StreamEvent → Prop where
+  | base {e1 e2 : StreamEvent} : e1 ∈ events → e2 ∈ events → HBEdge e1 e2 → HB events e1 e2
+  | trans {e1 e2 e3 : StreamEvent} : HB events e1 e2 → HB events e2 e3 → HB events e1 e3
 
-/-- Position of an event in a serialized interleaving `trace`. -/
+/-- General Race-Freedom: every pair of distinct conflicting events (W-W, W-R, R-W)
+    is ordered by `HB events`. Supports **arbitrarily many writers** to every buffer. -/
+def RaceFree (events : List StreamEvent) : Prop :=
+  ∀ e1 ∈ events, ∀ e2 ∈ events, e1 ≠ e2 → Conflicts e1 e2 → HB events e1 e2 ∨ HB events e2 e1
+
+/-- Duplicate-free list predicate (`Nodup`). -/
+def NoDup {α : Type} : List α → Prop
+  | [] => True
+  | x :: xs => x ∉ xs ∧ NoDup xs
+
 def OccursBefore (trace : List StreamEvent) (a b : StreamEvent) : Prop :=
   ∃ (i j : Nat) (hi : i < trace.length) (hj : j < trace.length),
     i < j ∧ trace[i]'hi = a ∧ trace[j]'hj = b
 
-/-- A valid interleaving of a concurrent event set `events` preserves every HB edge. -/
+/-- Valid duplicate-free topological interleaving of `events` respecting `HB events`. -/
 def ValidInterleaving (events : List StreamEvent) (trace : List StreamEvent) : Prop :=
+  NoDup trace ∧
   (∀ e, e ∈ trace ↔ e ∈ events) ∧
-  (∀ a b, a ∈ events → b ∈ events → HB a b → OccursBefore trace a b)
+  (∀ a b, a ∈ events → b ∈ events → HB events a b → OccursBefore trace a b)
 
-/-- Execute a serialized trace starting from memory state `mem : Nat → Nat` (buffer → value). -/
 def execTrace (mem : Nat → Nat) : List StreamEvent → Nat → Nat
   | [], buf => mem buf
   | e :: rest, buf =>
@@ -541,57 +486,202 @@ def execTrace (mem : Nat → Nat) : List StreamEvent → Nat → Nat
         | _ => mem
       execTrace mem' rest buf
 
-/-- Value observed by a `read buf` at index `k` in `trace` (executing prefix `trace.take k`). -/
 def readValueAt (initMem : Nat → Nat) (trace : List StreamEvent) (k buf : Nat) : Nat :=
   execTrace initMem (trace.take k) buf
 
-/-- Helper: if a trace contains NO write to `buf`, `execTrace` leaves `mem buf` unchanged. -/
-private theorem execTrace_no_write (mem : Nat → Nat) (trace : List StreamEvent) (buf : Nat)
-    (hno : ∀ e ∈ trace, ∀ v, e.action ≠ .write buf v) :
-    execTrace mem trace buf = mem buf := by
+/-- Helper 1: `execTrace` for buffer `buf` depends ONLY on `trace.filter (isWriteTo buf)`. -/
+private theorem execTrace_eq_filter_writes (mem : Nat → Nat) (trace : List StreamEvent) (buf : Nat) :
+    execTrace mem trace buf = execTrace mem (trace.filter (isWriteTo buf)) buf := by
   induction trace generalizing mem with
   | nil => rfl
   | cons e rest ih =>
-    have he := hno e (List.mem_cons_self ..)
-    have hrest : ∀ x ∈ rest, ∀ v, x.action ≠ .write buf v :=
-      fun x hx => hno x (List.mem_cons_of_mem e hx)
-    simp only [execTrace]
-    rw [ih _ hrest]
     cases ha : e.action with
     | write b v =>
-      by_cases hbe : buf = b
-      · subst hbe; exact absurd ha (he v)
-      · simp [hbe]
-    | read _ => rfl
-    | record _ => rfl
-    | wait _ => rfl
+      by_cases hbe : b = buf
+      · subst hbe
+        have hwf : isWriteTo b e = true := by simp [isWriteTo, ha]
+        simp only [List.filter_cons, hwf, ite_true, execTrace, ha]
+        exact ih _
+      · have hwf : isWriteTo buf e = false := by simp [isWriteTo, ha, hbe]
+        simp only [List.filter_cons, hwf, Bool.false_eq_true, ite_false, execTrace, ha]
+        have hstep : ∀ (tr : List StreamEvent) (m1 m2 : Nat → Nat),
+            m1 buf = m2 buf → execTrace m1 tr buf = execTrace m2 tr buf := by
+          intro tr
+          induction tr with
+          | nil => intro m1 m2 hm; exact hm
+          | cons x xs ihx =>
+            intro m1 m2 hm
+            simp only [execTrace]
+            apply ihx
+            cases hx : x.action with
+            | write bx vx => by_cases hbx : buf = bx <;> simp [hbx, hm]
+            | read _ => exact hm
+            | record _ => exact hm
+            | wait _ => exact hm
+        rw [ih]
+        apply hstep
+        simp [Ne.symm hbe]
+    | read _ =>
+      have hwf : isWriteTo buf e = false := by simp [isWriteTo, ha]
+      simp only [List.filter_cons, hwf, Bool.false_eq_true, ite_false, execTrace, ha]
+      exact ih mem
+    | record _ =>
+      have hwf : isWriteTo buf e = false := by simp [isWriteTo, ha]
+      simp only [List.filter_cons, hwf, Bool.false_eq_true, ite_false, execTrace, ha]
+      exact ih mem
+    | wait _ =>
+      have hwf : isWriteTo buf e = false := by simp [isWriteTo, ha]
+      simp only [List.filter_cons, hwf, Bool.false_eq_true, ite_false, execTrace, ha]
+      exact ih mem
 
-/-- Helper: if `w` (`write buf val`) is the UNIQUE write to `buf` in `trace`, and `w ∈ trace`,
-    then `execTrace initMem trace buf = val`. -/
-private theorem execTrace_unique_write (initMem : Nat → Nat) (trace : List StreamEvent)
-    (w : StreamEvent) (buf val : Nat)
-    (hw_mem : w ∈ trace) (hw_act : w.action = .write buf val)
-    (huniq : ∀ e ∈ trace, ∀ v, e.action = .write buf v → e = w) :
-    execTrace initMem trace buf = val := by
-  induction trace generalizing initMem with
-  | nil => cases hw_mem
-  | cons e rest ih =>
-    simp only [List.mem_cons] at hw_mem
-    cases hw_mem with
-    | inl heq =>
-      subst heq
-      simp only [execTrace, hw_act]
-      by_cases hagain : w ∈ rest
-      · exact ih _ hagain (fun x hx => huniq x (List.mem_cons_of_mem w hx))
-      · rw [execTrace_no_write]
-        · simp
-        · intro x hx v hxw
-          have hxe := huniq x (List.mem_cons_of_mem w hx) v hxw
-          subst hxe
-          exact hagain hx
-    | inr hmem_rest =>
-      simp only [execTrace]
-      exact ih _ hmem_rest (fun x hx => huniq x (List.mem_cons_of_mem e hx))
+private theorem nodup_filter {α : Type} (p : α → Bool) (l : List α) (h : NoDup l) :
+    NoDup (l.filter p) := by
+  induction l with
+  | nil => trivial
+  | cons x xs ih =>
+    simp only [List.filter_cons]
+    cases hp : p x with
+    | false => exact ih h.2
+    | true =>
+      exact ⟨fun hm => h.1 (List.mem_filter.mp hm).1, ih h.2⟩
+
+private theorem occursBefore_filter (p : StreamEvent → Bool) (l : List StreamEvent)
+    (a b : StreamEvent) (ha : p a = true) (hb : p b = true)
+    (hnd : NoDup l) (hord : OccursBefore l a b) :
+    OccursBefore (l.filter p) a b := by
+  induction l with
+  | nil => rcases hord with ⟨_, _, hi, _⟩; cases hi
+  | cons x xs ih =>
+    rcases hord with ⟨i, j, hi, hj, hij, hti, htj⟩
+    cases i with
+    | zero =>
+      cases j with
+      | zero => omega
+      | succ j' =>
+        simp only [List.getElem_cons_zero] at hti
+        subst hti
+        simp only [List.getElem_cons_succ] at htj
+        have hb_xs : b ∈ xs := by rw [← htj]; exact List.getElem_mem (by simpa using hj)
+        have hb_f : b ∈ xs.filter p := List.mem_filter.mpr ⟨hb_xs, hb⟩
+        obtain ⟨k, hk, hkf⟩ := List.mem_iff_getElem.mp hb_f
+        simp only [List.filter_cons, ha, ite_true]
+        exact ⟨0, k + 1, Nat.zero_lt_succ _, Nat.succ_lt_succ hk, Nat.zero_lt_succ k, rfl, hkf⟩
+    | succ i' =>
+      cases j with
+      | zero => omega
+      | succ j' =>
+        simp only [List.getElem_cons_succ] at hti htj
+        have hsub := ih hnd.2 ⟨i', j', by simpa using hi, by simpa using hj, by omega, hti, htj⟩
+        simp only [List.filter_cons]
+        cases px : p x with
+        | false => exact hsub
+        | true =>
+          rcases hsub with ⟨u, v, hu, hv, huv, htu, htv⟩
+          exact ⟨u + 1, v + 1, Nat.succ_lt_succ hu, Nat.succ_lt_succ hv, Nat.succ_lt_succ huv, htu, htv⟩
+
+private theorem occursBefore_asymm_nodup (l : List StreamEvent) (a b : StreamEvent)
+    (hnd : NoDup l) (h1 : OccursBefore l a b) (h2 : OccursBefore l b a) : False := by
+  have huniq : ∀ (m : List StreamEvent), NoDup m →
+      ∀ (x : StreamEvent) (i j : Nat) (hi : i < m.length) (hj : j < m.length),
+        m[i]'hi = x → m[j]'hj = x → i = j := by
+    intro m
+    induction m with
+    | nil => intro _ _ _ _ hi; cases hi
+    | cons y ys ih =>
+      intro hndm x i j hi hj hmi hmj
+      cases i with
+      | zero =>
+        cases j with
+        | zero => rfl
+        | succ j' =>
+          simp only [List.getElem_cons_zero] at hmi
+          simp only [List.getElem_cons_succ] at hmj
+          have hmem : y ∈ ys := by rw [hmi, ← hmj]; exact List.getElem_mem (by simpa using hj)
+          exact absurd hmem hndm.1
+      | succ i' =>
+        cases j with
+        | zero =>
+          simp only [List.getElem_cons_zero] at hmj
+          simp only [List.getElem_cons_succ] at hmi
+          have hmem : y ∈ ys := by rw [hmj, ← hmi]; exact List.getElem_mem (by simpa using hi)
+          exact absurd hmem hndm.1
+        | succ j' =>
+          simp only [List.getElem_cons_succ] at hmi hmj
+          exact congrArg Nat.succ (ih hndm.2 x i' j' (by simpa using hi) (by simpa using hj) hmi hmj)
+  rcases h1 with ⟨i1, j1, hi1, hj1, hij1, ha1, hb1⟩
+  rcases h2 with ⟨i2, j2, hi2, hj2, hij2, hb2, ha2⟩
+  have ha_eq := huniq l hnd a i1 j2 hi1 hj2 ha1 ha2
+  have hb_eq := huniq l hnd b j1 i2 hj1 hi2 hb1 hb2
+  omega
+
+/-- Helper 2: Any two duplicate-free lists with the same elements that agree on pairwise
+    order of all distinct elements are **identically equal**. -/
+private theorem eq_of_same_mem_same_order (l1 l2 : List StreamEvent)
+    (hnd1 : NoDup l1) (hnd2 : NoDup l2)
+    (hmem : ∀ x, x ∈ l1 ↔ x ∈ l2)
+    (hord : ∀ x y, x ∈ l1 → y ∈ l1 → x ≠ y → OccursBefore l1 x y → OccursBefore l2 x y) :
+    l1 = l2 := by
+  induction l1 generalizing l2 with
+  | nil =>
+    cases l2 with
+    | nil => rfl
+    | cons y _ => exact absurd ((hmem y).mpr (List.mem_cons_self ..)) (by simp)
+  | cons x xs ih =>
+    cases l2 with
+    | nil => exact absurd ((hmem x).mp (List.mem_cons_self ..)) (by simp)
+    | cons y ys =>
+      have hxy : x = y := by
+        by_cases h : x = y
+        · exact h
+        · have hy_in_1 : y ∈ x :: xs := (hmem y).mpr (List.mem_cons_self ..)
+          have hy_in_xs : y ∈ xs := by
+            cases hy_in_1 with
+            | head => exact absurd rfl h
+            | tail _ hm => exact hm
+          obtain ⟨j, hj, hjeq⟩ := List.mem_iff_getElem.mp hy_in_xs
+          have hob1 : OccursBefore (x :: xs) x y :=
+            ⟨0, j + 1, Nat.zero_lt_succ _, Nat.succ_lt_succ hj, Nat.zero_lt_succ j, rfl, hjeq⟩
+          have hob2 : OccursBefore (y :: ys) x y :=
+            hord x y (List.mem_cons_self ..) hy_in_1 h hob1
+          have hx_in_2 : x ∈ y :: ys := (hmem x).mp (List.mem_cons_self ..)
+          have hx_in_ys : x ∈ ys := by
+            cases hx_in_2 with
+            | head => exact absurd rfl h
+            | tail _ hm => exact hm
+          obtain ⟨k, hk, hkeq⟩ := List.mem_iff_getElem.mp hx_in_ys
+          have hob2_rev : OccursBefore (y :: ys) y x :=
+            ⟨0, k + 1, Nat.zero_lt_succ _, Nat.succ_lt_succ hk, Nat.zero_lt_succ k, rfl, hkeq⟩
+          exact absurd hob2 (fun h1 => occursBefore_asymm_nodup (y :: ys) x y hnd2 h1 hob2_rev)
+      subst hxy
+      congr 1
+      apply ih ys hnd1.2 hnd2.2
+      · intro z
+        constructor
+        · intro hz
+          have hz2 : z ∈ x :: ys := (hmem z).mp (List.mem_cons_of_mem x hz)
+          cases hz2 with
+          | head => exact absurd hz hnd1.1
+          | tail _ hm => exact hm
+        · intro hz
+          have hz1 : z ∈ x :: xs := (hmem z).mpr (List.mem_cons_of_mem x hz)
+          cases hz1 with
+          | head => exact absurd hz hnd2.1
+          | tail _ hm => exact hm
+      · intro a b ha hb hne hab
+        rcases hab with ⟨i, j, hi, hj, hij, hti, htj⟩
+        have hab' : OccursBefore (x :: xs) a b :=
+          ⟨i + 1, j + 1, Nat.succ_lt_succ hi, Nat.succ_lt_succ hj, Nat.succ_lt_succ hij, hti, htj⟩
+        have h2 := hord a b (List.mem_cons_of_mem x ha) (List.mem_cons_of_mem x hb) hne hab'
+        rcases h2 with ⟨u, v, hu, hv, huv, htu, htv⟩
+        cases u with
+        | zero =>
+          simp only [List.getElem_cons_zero] at htu
+          subst htu; exact absurd ha hnd1.1
+        | succ u' =>
+          cases v with
+          | zero => omega
+          | succ v' =>
+            exact ⟨u', v', by simpa using hu, by simpa using hv, by omega, htu, htv⟩
 
 /-- Generation-scoped Disaggregated P/D Ownership State Machine. -/
 structure PDState where
@@ -599,7 +689,7 @@ structure PDState where
   aborted : Bool
   kvValid : Bool
   numConsumers : Nat
-  doneRanks : List (Nat × Nat) -- (generation, rank)
+  doneRanks : List (Nat × Nat)
   sourceReleased : Bool
   ready : Bool
   deriving DecidableEq
@@ -612,77 +702,67 @@ def PDSafe (s : PDState) : Prop :=
   (s.sourceReleased = true → AllConsumersDoneGen s)
 
 inductive PDStep : PDState → PDState → Prop where
-  | kvWritten (s : PDState) :
-      s.aborted = false →
-      PDStep s { s with kvValid := true }
+  | kvWritten (s : PDState) : s.aborted = false → PDStep s { s with kvValid := true }
   | acceptReceipt (s : PDState) (receiptGen : Nat) :
-      s.aborted = false → s.kvValid = true → receiptGen = s.generation →
-      PDStep s { s with ready := true }
-  | ignoreStaleReceipt (s : PDState) (receiptGen : Nat) :
-      receiptGen ≠ s.generation →
-      PDStep s s
+      s.aborted = false → s.kvValid = true → receiptGen = s.generation → PDStep s { s with ready := true }
+  | ignoreStaleReceipt (s : PDState) (receiptGen : Nat) : receiptGen ≠ s.generation → PDStep s s
   | abortReq (s : PDState) :
       s.sourceReleased = false →
-      PDStep s { s with aborted := true, ready := false, kvValid := false,
-                        generation := s.generation + 1 }
+      PDStep s { s with aborted := true, ready := false, kvValid := false, generation := s.generation + 1 }
   | markRankDone (s : PDState) (rankGen rank : Nat) :
       rankGen = s.generation → rank < s.numConsumers →
       PDStep s { s with doneRanks := (rankGen, rank) :: s.doneRanks }
-  | releaseSource (s : PDState) :
-      AllConsumersDoneGen s →
-      PDStep s { s with sourceReleased := true }
+  | releaseSource (s : PDState) : AllConsumersDoneGen s → PDStep s { s with sourceReleased := true }
 
 inductive PDReachable : PDState → PDState → Prop where
   | refl (s : PDState) : PDReachable s s
   | step {s1 s2 s3 : PDState} : PDStep s1 s2 → PDReachable s2 s3 → PDReachable s1 s3
 
-/-- 3. Flagship Concurrent Execution Equivalence:
-    (a) **Multi-Stream HB Determinism**: given a concurrent event set where `w` (`write buf val`)
-        is the unique writer to `buf` and `HB w r` holds (e.g., via `Write ≺_PO Record ≺_SW Wait ≺_PO Read`),
-        EVERY valid interleaving `trace` observes the exact value `val` at `r` (so any two legal
-        interleavings `trace1, trace2` agree identically with serial execution);
-    (b) **Generation-Scoped P/D Ownership**: across any transition sequence `PDReachable s0 sn`,
-        `ready ⇒ ¬aborted ∧ kvValid` and `sourceReleased ⇒ AllConsumersDoneGen` (stale completions
-        from previous generations cannot trigger premature source release). -/
+/-- 3. Flagship General Multi-Writer Concurrent Execution Equivalence:
+    (a) **Multi-Writer Race-Free Determinism**: under `RaceFree events` (NO unique-writer
+        restriction!), ANY two valid duplicate-free interleavings `trace1, trace2` produce the
+        **exact same final memory state across ALL buffers** (`∀ buf, execTrace initMem trace1 buf = execTrace initMem trace2 buf`);
+    (b) **Generation-Scoped P/D Ownership**: `PDSafe` is preserved across all reachable transitions. -/
 theorem concurrent_execution_equivalence
     (initMem : Nat → Nat) (events trace1 trace2 : List StreamEvent)
-    (w r : StreamEvent) (buf val : Nat)
-    (hw_in : w ∈ events) (hr_in : r ∈ events)
-    (hw_act : w.action = .write buf val)
-    (huniq_w : ∀ e ∈ events, ∀ v, e.action = .write buf v → e = w)
-    (hhb : HB w r)
+    (hrf : RaceFree events)
     (hv1 : ValidInterleaving events trace1) (hv2 : ValidInterleaving events trace2)
-    (k1 k2 : Nat) (hk1 : k1 < trace1.length) (hk2 : k2 < trace2.length)
-    (hr1 : trace1[k1]'hk1 = r) (hr2 : trace2[k2]'hk2 = r)
-    (hnodup1 : ∀ i j (hi : i < trace1.length) (hj : j < trace1.length),
-      trace1[i]'hi = r → trace1[j]'hj = r → i = j)
-    (hnodup2 : ∀ i j (hi : i < trace2.length) (hj : j < trace2.length),
-      trace2[i]'hi = r → trace2[j]'hj = r → i = j)
     {pd0 pdn : PDState} (hpd0 : PDSafe pd0) (hpdReach : PDReachable pd0 pdn) :
-    (readValueAt initMem trace1 k1 buf = val ∧
-     readValueAt initMem trace1 k1 buf = readValueAt initMem trace2 k2 buf) ∧
+    (∀ buf : Nat, execTrace initMem trace1 buf = execTrace initMem trace2 buf) ∧
     PDSafe pdn := by
-  have hobs : ∀ (tr : List StreamEvent) (k : Nat) (hk : k < tr.length),
-      ValidInterleaving events tr → tr[k]'hk = r →
-      (∀ i j (hi : i < tr.length) (hj : j < tr.length), tr[i]'hi = r → tr[j]'hj = r → i = j) →
-      readValueAt initMem tr k buf = val := by
-    intro tr k hk hv hrk hnd
-    obtain ⟨i, j, hi, hj, hij, hti, htj⟩ := hv.2 w r hw_in hr_in hhb
-    have hjk : j = k := hnd j k hj hk htj hrk
-    subst hjk
-    have hw_pref : w ∈ tr.take j := by
-      have hi_take : i < (tr.take j).length := by simp; omega
-      have heq : (tr.take j)[i]'hi_take = w := by simp [hti]
-      rw [← heq]
-      exact List.getElem_mem hi_take
-    unfold readValueAt
-    apply execTrace_unique_write initMem (tr.take j) w buf val hw_pref hw_act
-    intro e he v hev
-    have he_tr : e ∈ tr := List.mem_of_mem_take he
-    have he_ev : e ∈ events := (hv.1 e).mp he_tr
-    exact huniq_w e he_ev v hev
-  have h1 := hobs trace1 k1 hk1 hv1 hr1 hnodup1
-  have h2 := hobs trace2 k2 hk2 hv2 hr2 hnodup2
+  have hmem_eq : ∀ buf : Nat, execTrace initMem trace1 buf = execTrace initMem trace2 buf := by
+    intro buf
+    rw [execTrace_eq_filter_writes initMem trace1 buf, execTrace_eq_filter_writes initMem trace2 buf]
+    have hfilt_eq : trace1.filter (isWriteTo buf) = trace2.filter (isWriteTo buf) := by
+      apply eq_of_same_mem_same_order
+      · exact nodup_filter _ _ hv1.1
+      · exact nodup_filter _ _ hv2.1
+      · intro x
+        simp only [List.mem_filter, hv1.2.1, hv2.2.1]
+      · intro a b ha hb hne hab
+        have ha' := List.mem_filter.mp ha
+        have hb' := List.mem_filter.mp hb
+        have ha_ev : a ∈ events := (hv1.2.1 a).mp ha'.1
+        have hb_ev : b ∈ events := (hv1.2.1 b).mp hb'.1
+        have hconf : Conflicts a b := by
+          have ha_acc : isAccessTo buf a = true := by
+            unfold isWriteTo at ha'; unfold isAccessTo
+            cases hact : a.action <;> simp [hact] at ha' ⊢
+            exact ha'.2
+          have hb_acc : isAccessTo buf b = true := by
+            unfold isWriteTo at hb'; unfold isAccessTo
+            cases hact : b.action <;> simp [hact] at hb' ⊢
+            exact hb'.2
+          exact ⟨buf, ha_acc, hb_acc, Or.inl ha'.2⟩
+        cases hrf a ha_ev b hb_ev hne hconf with
+        | inl hhb =>
+          exact occursBefore_filter (isWriteTo buf) trace2 a b ha'.2 hb'.2 hv2.1
+            (hv2.2.2 a b ha_ev hb_ev hhb)
+        | inr hhb_rev =>
+          have h1_rev := occursBefore_filter (isWriteTo buf) trace1 b a hb'.2 ha'.2 hv1.1
+            (hv1.2.2 b a hb_ev ha_ev hhb_rev)
+          exact absurd hab (fun h => occursBefore_asymm_nodup _ a b (nodup_filter _ _ hv1.1) h h1_rev)
+    rw [hfilt_eq]
   have hpd : PDSafe pdn := by
     have hstep : ∀ {a b}, PDSafe a → PDStep a b → PDSafe b := by
       intro a b ha hs
@@ -692,16 +772,15 @@ theorem concurrent_execution_equivalence
       | ignoreStaleReceipt _ _ => exact ha
       | abortReq hnr =>
         exact ⟨(fun h => by cases h), (fun h => by rw [hnr] at h; cases h)⟩
-      | markRankDone rankGen rank hgen _ =>
-        refine ⟨ha.1, fun hrel r0 hr0 => ?_⟩
-        exact List.mem_cons_of_mem (rankGen, rank) (ha.2 hrel r0 hr0)
+      | markRankDone rankGen rank _ _ =>
+        refine ⟨ha.1, fun hrel r0 hr0 => List.mem_cons_of_mem (rankGen, rank) (ha.2 hrel r0 hr0)⟩
       | releaseSource hall => exact ⟨ha.1, fun _ => hall⟩
     induction hpdReach with
     | refl _ => exact hpd0
     | step hs _ ih => exact ih (hstep hpd0 hs)
-  exact ⟨⟨h1, by rw [h1, h2]⟩, hpd⟩
+  exact ⟨hmem_eq, hpd⟩
 
-/-! ## 4. Distributed Execution Equivalence (Two-Sided Sharding Bijection + Top-K MoE EP) -/
+/-! ## 4. Distributed Execution Equivalence (Two-Sided Bijections + Collective Rewrite + Top-K MoE) -/
 
 def meshRank (dpSize tpSize pp dp tp : Nat) : Nat := (pp * dpSize + dp) * tpSize + tp
 def unmeshPP (dpSize tpSize r : Nat) : Nat := (r / tpSize) / dpSize
@@ -729,14 +808,48 @@ private theorem natSum_append (a b : List Nat) : natSum (a ++ b) = natSum a + na
   | nil => simp [natSum]
   | cons x xs ih => simp [natSum, ih]; omega
 
-/-- Reference single-node Top-K weighted MoE computation for token `x` with routes `[(expert, weight)]`:
-    `refMoE expertFn x routes = ∑_{(e, w) ∈ routes} w * expertFn e x`. -/
+/-- Collective Communication Rewrite: `AllReduce(X) ≡ AllGather(ReduceScatter(X))`.
+    Each rank holds `numChunks` chunks of equal structure; `allReduce` sums across ranks
+    globally, while `reduceScatter` assigns chunk `c` to rank `c` and `allGather` concatenates. -/
+def sumColumn (shards : List (List Nat)) (idx : Nat) : Nat :=
+  natSum (shards.map (fun s => s.getD idx 0))
+
+def allReduce (shards : List (List Nat)) (totalLen : Nat) : List Nat :=
+  (List.range totalLen).map (sumColumn shards)
+
+def reduceScatter (shards : List (List Nat)) (numChunks chunkSize : Nat) : List (List Nat) :=
+  (List.range numChunks).map (fun c =>
+    (List.range chunkSize).map (fun off => sumColumn shards (c * chunkSize + off)))
+
+def allGather (chunks : List (List Nat)) : List Nat :=
+  chunks.flatten
+
+private theorem allGather_reduceScatter_eq_allReduce
+    (shards : List (List Nat)) (numChunks chunkSize : Nat) :
+    allGather (reduceScatter shards numChunks chunkSize) =
+      allReduce shards (numChunks * chunkSize) := by
+  unfold allGather reduceScatter allReduce
+  induction numChunks with
+  | zero => simp
+  | succ k ih =>
+    rw [List.range_succ, List.map_append, List.flatten_append, ih]
+    simp only [List.map_singleton, List.flatten_singleton]
+    have hmul : (k + 1) * chunkSize = k * chunkSize + chunkSize := by
+      rw [Nat.add_mul, Nat.one_mul]
+    rw [hmul]
+    have hrange : ∀ a b, List.range (a + b) = List.range a ++ (List.range b).map (fun j => a + j) := by
+      intro a b
+      induction b with
+      | zero => simp
+      | succ m ihm =>
+        rw [← Nat.add_assoc, List.range_succ, ihm, List.range_succ, List.map_append, List.append_assoc]
+        simp
+    rw [hrange (k * chunkSize) chunkSize, List.map_append, List.map_map]
+    rfl
+
 def refMoE (expertFn : Nat → Nat → Nat) (x : Nat) (routes : List (Nat × Nat)) : Nat :=
   natSum (routes.map (fun ew => ew.2 * expertFn ew.1 x))
 
-/-- Distributed EP MoE computation: partition routes into per-expert buckets `e ∈ [0, numExperts)`,
-    execute `expertFn e x` locally on each expert rank, weight-reduce within each expert,
-    and sum across all experts. -/
 def distMoE (numExperts : Nat) (expertFn : Nat → Nat → Nat) (x : Nat)
     (routes : List (Nat × Nat)) : Nat :=
   natSum ((List.range numExperts).map (fun e =>
@@ -748,17 +861,12 @@ private theorem distMoE_range_eq (numExperts : Nat) (expertFn : Nat → Nat → 
   induction routes with
   | nil =>
     unfold distMoE refMoE
-    suffices ∀ m, natSum ((List.range m).map (fun _ => 0)) = 0 by
-      simpa [natSum] using this numExperts
-    intro m
-    induction m with
+    suffices ∀ m, natSum ((List.range m).map (fun _ => 0)) = 0 by simpa [natSum] using this numExperts
+    intro m; induction m with
     | zero => rfl
-    | succ k ih =>
-      rw [List.range_succ, List.map_append, natSum_append]
-      simp [natSum, ih]
+    | succ k ih => rw [List.range_succ, List.map_append, natSum_append]; simp [natSum, ih]
   | cons ew rest ih =>
-    have hvalid_rest : ∀ p ∈ rest, p.1 < numExperts :=
-      fun p hp => hvalid p (List.mem_cons_of_mem ew hp)
+    have hvalid_rest : ∀ p ∈ rest, p.1 < numExperts := fun p hp => hvalid p (List.mem_cons_of_mem ew hp)
     have hew : ew.1 < numExperts := hvalid ew (List.mem_cons_self ..)
     have hsplit : ∀ m,
         natSum ((List.range m).map (fun e =>
@@ -766,8 +874,7 @@ private theorem distMoE_range_eq (numExperts : Nat) (expertFn : Nat → Nat → 
         (if ew.1 < m then ew.2 * expertFn ew.1 x else 0) +
         natSum ((List.range m).map (fun e =>
           natSum ((rest.filter (fun p => decide (p.1 = e))).map (fun p => p.2 * expertFn e x)))) := by
-      intro m
-      induction m with
+      intro m; induction m with
       | zero => simp [natSum]
       | succ k ihk =>
         rw [List.range_succ, List.map_append, List.map_append, natSum_append, natSum_append, ihk]
@@ -785,22 +892,19 @@ private theorem distMoE_range_eq (numExperts : Nat) (expertFn : Nat → Nat → 
           · have hlt' : ¬ (ew.1 < k + 1) := by omega
             simp [hlt, hlt']
     unfold distMoE refMoE at ih ⊢
-    rw [hsplit numExperts]
-    simp only [hew, ite_true]
-    rw [ih hvalid_rest]
-    rfl
+    rw [hsplit numExperts]; simp only [hew, ite_true]; rw [ih hvalid_rest]; rfl
 
 /-- 4. Flagship Distributed Execution Equivalence:
-    (a) **Full two-sided** 3D `(pp, dp, tp) ↔ globalRank` bijection (`g(f(x)) = x` AND `f(g(r)) = r`);
-    (b) Interleaved CP/DCP bijection + balanced PP contiguous full coverage;
-    (c) **Top-K weighted MoE EP computation equivalence**:
-        `distMoE numExperts expertFn x routes = refMoE expertFn x routes`
-        (exact equivalence to single-node `∑_{j=1}^K w_j E_{e_j}(x)`, zero drops, zero duplicates). -/
+    (a) Full two-sided 3D mesh bijection (`g∘f = id ∧ f∘g = id`);
+    (b) Full **two-sided** interleaved CP/DCP bijection (`owner < cpSize` round-trip both ways);
+    (c) Balanced PP contiguous full coverage;
+    (d) **Collective rewrite equivalence**: `allGather (reduceScatter shards P C) = allReduce shards (P * C)`;
+    (e) Top-K weighted MoE EP computation equivalence `distMoE = refMoE`. -/
 theorem distributed_execution_equivalence
-    (ppSize dpSize tpSize pp dp tp r pos interleave cpSize numLayers rank : Nat)
+    (ppSize dpSize tpSize pp dp tp r pos owner localOff interleave cpSize numLayers rank : Nat)
     (hpp : pp < ppSize) (hdp : dp < dpSize) (htp : tp < tpSize)
-    (_hr : r < ppSize * dpSize * tpSize)
-    (hi : 0 < interleave) (hc : 0 < cpSize) (hp : 0 < ppSize)
+    (hown : owner < cpSize) (hi : 0 < interleave) (hc : 0 < cpSize) (hp : 0 < ppSize)
+    (shards : List (List Nat)) (numChunks chunkSize : Nat)
     (numExperts x : Nat) (expertFn : Nat → Nat → Nat) (routes : List (Nat × Nat))
     (hroutes : ∀ ew ∈ routes, ew.1 < numExperts) :
     (meshRank dpSize tpSize pp dp tp < ppSize * dpSize * tpSize ∧
@@ -809,17 +913,31 @@ theorem distributed_execution_equivalence
      unmeshTP tpSize (meshRank dpSize tpSize pp dp tp) = tp ∧
      meshRank dpSize tpSize (unmeshPP dpSize tpSize r) (unmeshDP dpSize tpSize r) (unmeshTP tpSize r) = r) ∧
     (cpOwner pos interleave cpSize < cpSize ∧
-     cpGlobalPos (cpOwner pos interleave cpSize) (cpLocalOffset pos interleave cpSize)
-       interleave cpSize = pos) ∧
+     cpGlobalPos (cpOwner pos interleave cpSize) (cpLocalOffset pos interleave cpSize) interleave cpSize = pos ∧
+     cpOwner (cpGlobalPos owner localOff interleave cpSize) interleave cpSize = owner ∧
+     cpLocalOffset (cpGlobalPos owner localOff interleave cpSize) interleave cpSize = localOff) ∧
     (stageEnd numLayers ppSize rank = stageStart numLayers ppSize (rank + 1) ∧
      stageStart numLayers ppSize 0 = 0 ∧
      stageEnd numLayers ppSize (ppSize - 1) = numLayers) ∧
+    (allGather (reduceScatter shards numChunks chunkSize) = allReduce shards (numChunks * chunkSize)) ∧
     (distMoE numExperts expertFn x routes = refMoE expertFn x routes) := by
   have hdp_pos : 0 < dpSize := Nat.lt_of_le_of_lt (Nat.zero_le _) hdp
   have htp_pos : 0 < tpSize := Nat.lt_of_le_of_lt (Nat.zero_le _) htp
   have hcontig : ∀ k, stageEnd numLayers ppSize k = stageStart numLayers ppSize (k + 1) := by
     intro k; dsimp only [stageEnd, stageStart]; rw [Nat.add_mul, Nat.one_mul]; split <;> omega
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ⟨Nat.mod_lt _ hc, ?_⟩, ⟨hcontig rank, by simp [stageStart], ?_⟩,
+  have hcp_div :
+      (((localOff / interleave) * cpSize + owner) * interleave + localOff % interleave) / interleave =
+        (localOff / interleave) * cpSize + owner := by
+    have hlt := Nat.mod_lt localOff hi
+    rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hi, Nat.div_eq_of_lt hlt, Nat.zero_add]
+  have hcp_mod :
+      (((localOff / interleave) * cpSize + owner) * interleave + localOff % interleave) % interleave =
+        localOff % interleave := by
+    have hlt := Nat.mod_lt localOff hi
+    rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlt]
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ⟨Nat.mod_lt _ hc, ?_, ?_, ?_⟩,
+          ⟨hcontig rank, by simp [stageStart], ?_⟩,
+          allGather_reduceScatter_eq_allReduce shards numChunks chunkSize,
           distMoE_range_eq numExperts expertFn x routes hroutes⟩
   · unfold meshRank
     have h1 : pp * dpSize + dp < ppSize * dpSize := by
@@ -830,38 +948,37 @@ theorem distributed_execution_equivalence
     rw [Nat.add_mul, Nat.one_mul] at hmul; omega
   · unfold unmeshPP meshRank
     have h1 : ((pp * dpSize + dp) * tpSize + tp) / tpSize = pp * dpSize + dp := by
-      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ htp_pos,
-          Nat.div_eq_of_lt htp, Nat.zero_add]
-    rw [h1, Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hdp_pos,
-        Nat.div_eq_of_lt hdp, Nat.zero_add]
+      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ htp_pos, Nat.div_eq_of_lt htp, Nat.zero_add]
+    rw [h1, Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hdp_pos, Nat.div_eq_of_lt hdp, Nat.zero_add]
   · unfold unmeshDP meshRank
     have h1 : ((pp * dpSize + dp) * tpSize + tp) / tpSize = pp * dpSize + dp := by
-      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ htp_pos,
-          Nat.div_eq_of_lt htp, Nat.zero_add]
+      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ htp_pos, Nat.div_eq_of_lt htp, Nat.zero_add]
     rw [h1, Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hdp]
   · unfold unmeshTP meshRank
     rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt htp]
   · unfold meshRank unmeshPP unmeshDP unmeshTP
     have hdp_id : (r / tpSize) / dpSize * dpSize + (r / tpSize) % dpSize = r / tpSize := by
       rw [Nat.mul_comm]; exact Nat.div_add_mod (r / tpSize) dpSize
-    rw [hdp_id, Nat.mul_comm]
-    exact Nat.div_add_mod r tpSize
+    rw [hdp_id, Nat.mul_comm]; exact Nat.div_add_mod r tpSize
   · unfold cpOwner cpLocalOffset cpGlobalPos
     have hmod_lt : pos % interleave < interleave := Nat.mod_lt pos hi
-    have hdiv_local :
-        (((pos / interleave) / cpSize) * interleave + pos % interleave) / interleave =
-          (pos / interleave) / cpSize := by
-      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hi,
-          Nat.div_eq_of_lt hmod_lt, Nat.zero_add]
-    have hmod_local :
-        (((pos / interleave) / cpSize) * interleave + pos % interleave) % interleave =
-          pos % interleave := by
+    have hdiv_local : (((pos / interleave) / cpSize) * interleave + pos % interleave) / interleave =
+        (pos / interleave) / cpSize := by
+      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hi, Nat.div_eq_of_lt hmod_lt, Nat.zero_add]
+    have hmod_local : (((pos / interleave) / cpSize) * interleave + pos % interleave) % interleave =
+        pos % interleave := by
       rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hmod_lt]
     rw [hdiv_local, hmod_local]
-    have hcp : ((pos / interleave) / cpSize) * cpSize + (pos / interleave) % cpSize =
-        pos / interleave := by
+    have hcp : ((pos / interleave) / cpSize) * cpSize + (pos / interleave) % cpSize = pos / interleave := by
       rw [Nat.mul_comm]; exact Nat.div_add_mod (pos / interleave) cpSize
     rw [hcp, Nat.mul_comm]; exact Nat.div_add_mod pos interleave
+  · unfold cpOwner cpGlobalPos
+    rw [hcp_div, Nat.add_comm, Nat.mul_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hown]
+  · unfold cpLocalOffset cpGlobalPos
+    rw [hcp_div, hcp_mod]
+    have hq : ((localOff / interleave) * cpSize + owner) / cpSize = localOff / interleave := by
+      rw [Nat.add_comm, Nat.mul_comm, Nat.add_mul_div_left _ _ hc, Nat.div_eq_of_lt hown, Nat.zero_add]
+    rw [hq, Nat.mul_comm]; exact Nat.div_add_mod localOff interleave
   · rw [hcontig (ppSize - 1)]
     have hsub : ppSize - 1 + 1 = ppSize := Nat.sub_add_cancel hp
     rw [hsub]; dsimp only [stageStart]
@@ -869,7 +986,7 @@ theorem distributed_execution_equivalence
     have hmin : min ppSize (numLayers % ppSize) = numLayers % ppSize := by omega
     rw [hmin]; exact Nat.div_add_mod numLayers ppSize
 
-/-! ## 5. Speculative Decoding Distribution & Causal KV Rollback Equivalence -/
+/-! ## 5. Speculative Decoding Distribution & Unified Stateful Rollback Equivalence -/
 
 private theorem natSum_zipWith_add (a b : List Nat) (hlen : a.length = b.length) :
     natSum (List.zipWith (· + ·) a b) = natSum a + natSum b := by
@@ -893,25 +1010,6 @@ private theorem zipWith_min_add_sub (a b : List Nat) (hlen : a.length = b.length
       simp only [List.zipWith_cons_cons, List.cons_eq_cons]
       exact ⟨by omega, ih ys (by simpa using hlen)⟩
 
-private theorem evalPrefix_length {Token KV : Type}
-    (stepFn : CacheMeta → List Token → Token → KV)
-    (cm : CacheMeta) (hist xs : List Token) :
-    (evalPrefix stepFn cm hist xs).length = xs.length := by
-  induction xs generalizing hist with
-  | nil => rfl
-  | cons t ts ih => simp [evalPrefix, ih]
-
-private theorem evalPrefix_take {Token KV : Type}
-    (stepFn : CacheMeta → List Token → Token → KV)
-    (cm : CacheMeta) (hist xs : List Token) (m : Nat) :
-    (evalPrefix stepFn cm hist xs).take m = evalPrefix stepFn cm hist (xs.take m) := by
-  induction xs generalizing hist m with
-  | nil => simp [evalPrefix]
-  | cons t ts ih =>
-    cases m with
-    | zero => simp [evalPrefix]
-    | succ k => simp [evalPrefix, ih]
-
 private theorem zipWith_min_comm (a b : List Nat) (hlen : a.length = b.length) :
     List.zipWith min b a = List.zipWith min a b := by
   induction a generalizing b with
@@ -926,19 +1024,64 @@ private theorem zipWith_min_comm (a b : List Nat) (hlen : a.length = b.length) :
 def specOutMass (p_i q_i Z : Nat) : Nat :=
   min p_i q_i + if Z = 0 then 0 else (Z * (p_i - q_i)) / Z
 
-/-- 5. Flagship Speculative Decoding Distribution & Causal KV Rollback Equivalence:
-    (a) **Normalized rejection-sampling equivalence** (genuinely uses `hnorm : natSum p = natSum q`):
-        - Rejection mass `Z = ∑p - ∑min(p, q)` equals BOTH the target residual mass `∑(p - q)+`
-          AND the draft excess mass `∑(q - p)+` (conservation across normalized distributions);
-        - Every token `i` (including `Z = 0` and `q_i = 0`) satisfies `specOutMass p_i q_i Z = p_i`;
-    (b) **Causal KV rollback equivalence**: executing a `k`-token speculative draft via `evalPrefix`
-        on top of `baseTokens`, accepting `m` tokens, and truncating the KV cache to `base.length + m`
-        produces the **exact same KV entries** as pure autoregressive `evalPrefix` on
-        `baseTokens ++ draftTokens.take m` (`S_spec^commit = S_autoregressive`). -/
-theorem speculative_decoding_equivalence {Token KV : Type}
+/-- Unified stateful serving model covering Attention KV, SWA Ring, GDN/Mamba recurrent states,
+    and Compressor partial states (any arbitrary `step : State → Token → State`). -/
+structure StatefulModel (State Token : Type) where
+  step : State → Token → State
+
+/-- Pure autoregressive sequential advancement `Advance(S, tokens)`. -/
+def advanceState {State Token : Type} (M : StatefulModel State Token)
+    (s : State) : List Token → State
+  | [] => s
+  | t :: ts => advanceState M (M.step s t) ts
+
+/-- Speculative draft execution recording per-step checkpoints `[s_0, s_1, ..., s_k]`
+    so even non-truncatable recurrent states (GDN / Mamba / Compressor) roll back exactly. -/
+def advanceWithCheckpoints {State Token : Type} (M : StatefulModel State Token)
+    (s : State) : List Token → List State
+  | [] => [s]
+  | t :: ts => s :: advanceWithCheckpoints M (M.step s t) ts
+
+/-- Roll back a speculative checkpoint trace to accepted length `m`. -/
+def rollbackCheckpoint {State : Type} (defaultState : State) (ckpts : List State) (m : Nat) : State :=
+  ckpts.getD m defaultState
+
+private theorem rollback_advance_eq {State Token : Type} (M : StatefulModel State Token)
+    (s : State) (draft : List Token) (m : Nat) (hm : m ≤ draft.length) :
+    rollbackCheckpoint s (advanceWithCheckpoints M s draft) m =
+      advanceState M s (draft.take m) := by
+  induction draft generalizing s m with
+  | nil =>
+    have hm0 : m = 0 := by simpa using hm
+    subst hm0; rfl
+  | cons t ts ih =>
+    cases m with
+    | zero => rfl
+    | succ k =>
+      have hk : k ≤ ts.length := by simpa using hm
+      have hsub := ih (M.step s t) k hk
+      unfold rollbackCheckpoint at hsub ⊢
+      simp only [advanceWithCheckpoints, List.getD_cons_succ, List.take_succ_cons, advanceState]
+      have hlen : k < (advanceWithCheckpoints M (M.step s t) ts).length := by
+        have hcklen : ∀ (st : State) (l : List Token), (advanceWithCheckpoints M st l).length = l.length + 1 := by
+          intro st l; induction l generalizing st with
+          | nil => rfl
+          | cons hd tl ihtl => simp [advanceWithCheckpoints, ihtl]
+        rw [hcklen]; omega
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen]
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlen] at hsub
+      exact hsub
+
+/-- 5. Flagship Speculative Decoding Distribution & Unified Stateful Rollback Equivalence:
+    (a) Normalized rejection sampling (`natSum p = natSum q`): `Z = ∑(p-q)+ = ∑(q-p)+`,
+        and `specOutMass p_i q_i Z = p_i` for every token `i` (including `Z = 0`, `q_i = 0`);
+    (b) **Unified Stateful Rollback** across ANY `StatefulModel` (Attention KV, SWA Ring,
+        GDN/Mamba recurrent state, Compressor state):
+        `rollbackCheckpoint s (advanceWithCheckpoints M s draft) m = advanceState M s (draft.take m)`. -/
+theorem speculative_decoding_equivalence {State Token : Type}
     (p q : List Nat) (hlen : p.length = q.length) (hnorm : natSum p = natSum q)
-    (stepFn : CacheMeta → List Token → Token → KV) (cm : CacheMeta)
-    (baseTokens draftTokens : List Token) (m : Nat) :
+    (M : StatefulModel State Token) (s : State) (draft : List Token) (m : Nat)
+    (hm : m ≤ draft.length) :
     let acc := List.zipWith min p q
     let resP := List.zipWith (· - ·) p q
     let resQ := List.zipWith (· - ·) q p
@@ -946,48 +1089,97 @@ theorem speculative_decoding_equivalence {Token KV : Type}
     (natSum resP = Z ∧ natSum resQ = Z) ∧
     (∀ (i : Nat) (hp : i < p.length) (hq : i < q.length),
       specOutMass (p[i]'hp) (q[i]'hq) Z = p[i]'hp) ∧
-    ((evalPrefix stepFn cm [] baseTokens ++ evalPrefix stepFn cm baseTokens draftTokens).take
-        (baseTokens.length + m) =
-      evalPrefix stepFn cm [] (baseTokens ++ draftTokens.take m)) := by
+    (rollbackCheckpoint s (advanceWithCheckpoints M s draft) m =
+      advanceState M s (draft.take m)) := by
   have hsumP : natSum (List.zipWith min p q) + natSum (List.zipWith (· - ·) p q) = natSum p := by
     have hl : (List.zipWith min p q).length = (List.zipWith (· - ·) p q).length := by simp
     rw [← natSum_zipWith_add _ _ hl, zipWith_min_add_sub p q hlen]
-  have hmin_comm : List.zipWith min q p = List.zipWith min p q :=
-    zipWith_min_comm p q hlen
   have hsumQ : natSum (List.zipWith min p q) + natSum (List.zipWith (· - ·) q p) = natSum q := by
     have hl : (List.zipWith min q p).length = (List.zipWith (· - ·) q p).length := by simp
-    rw [← hmin_comm, ← natSum_zipWith_add _ _ hl, zipWith_min_add_sub q p hlen.symm]
+    rw [← zipWith_min_comm p q hlen, ← natSum_zipWith_add _ _ hl, zipWith_min_add_sub q p hlen.symm]
   have hresP : natSum (List.zipWith (· - ·) p q) = natSum p - natSum (List.zipWith min p q) := by omega
   have hresQ : natSum (List.zipWith (· - ·) q p) = natSum p - natSum (List.zipWith min p q) := by omega
   have hle_sum : ∀ (l : List Nat) (i : Nat) (hi : i < l.length), l[i]'hi ≤ natSum l := by
-    intro l
-    induction l with
+    intro l; induction l with
     | nil => intro i hi; cases hi
     | cons x xs ih =>
-      intro i hi
-      cases i with
+      intro i hi; cases i with
       | zero => simp [natSum]
-      | succ k =>
-        have hk : k < xs.length := by simpa using hi
-        have h := ih k hk
-        simp only [List.getElem_cons_succ, natSum]; omega
-  refine ⟨⟨hresP, hresQ⟩, ?_, ?_⟩
-  · intro i hp hq
-    unfold specOutMass
-    by_cases hZ : natSum p - natSum (List.zipWith min p q) = 0
-    · rw [hZ]; simp only [ite_true, Nat.add_zero]
-      have hri : i < (List.zipWith (· - ·) p q).length := by simp; omega
-      have hitem : (List.zipWith (· - ·) p q)[i]'hri ≤ 0 := by
-        have hrz : natSum (List.zipWith (· - ·) p q) = 0 := by omega
-        rw [← hrz]; exact hle_sum _ i hri
-      simp only [List.getElem_zipWith] at hitem
-      omega
-    · simp only [hZ, ite_false]
-      rw [Nat.mul_div_right _ (Nat.pos_of_ne_zero hZ)]
-      omega
-  · rw [List.take_append, evalPrefix_length, List.take_of_length_le (by rw [evalPrefix_length]; omega)]
-    have hsub : baseTokens.length + m - baseTokens.length = m := by omega
-    rw [hsub, evalPrefix_take, evalPrefix_append, List.nil_append]
+      | succ k => have h := ih k (by simpa using hi); simp only [List.getElem_cons_succ, natSum]; omega
+  refine ⟨⟨hresP, hresQ⟩, ?_, rollback_advance_eq M s draft m hm⟩
+  intro i hp hq; unfold specOutMass
+  by_cases hZ : natSum p - natSum (List.zipWith min p q) = 0
+  · rw [hZ]; simp only [ite_true, Nat.add_zero]
+    have hri : i < (List.zipWith (· - ·) p q).length := by simp; omega
+    have hitem : (List.zipWith (· - ·) p q)[i]'hri ≤ 0 := by
+      have hrz : natSum (List.zipWith (· - ·) p q) = 0 := by omega
+      rw [← hrz]; exact hle_sum _ i hri
+    simp only [List.getElem_zipWith] at hitem; omega
+  · simp only [hZ, ite_false]
+    rw [Nat.mul_div_right _ (Nat.pos_of_ne_zero hZ)]; omega
+
+/-! ## 6. Concrete `VerifiedTransform` Instantiations & Composed Serving Pipeline -/
+
+/-- A concrete serving-graph IR node supporting verified optimization passes. -/
+inductive ServingIR where
+  | allReduceOp (shards : List (List Nat)) (numChunks chunkSize : Nat)
+  | allGatherReduceScatterOp (shards : List (List Nat)) (numChunks chunkSize : Nat)
+  | refMoEOp (numExperts x : Nat) (expertFn : Nat → Nat → Nat)
+      (routes : List (Nat × Nat)) (hvalid : ∀ ew ∈ routes, ew.1 < numExperts)
+  | distMoEOp (numExperts x : Nat) (expertFn : Nat → Nat → Nat)
+      (routes : List (Nat × Nat)) (hvalid : ∀ ew ∈ routes, ew.1 < numExperts)
+  | seqIR (a b : ServingIR)
+
+def evalServingIR : ServingIR → Unit → List Nat
+  | .allReduceOp shards P C, _ => allReduce shards (P * C)
+  | .allGatherReduceScatterOp shards P C, _ => allGather (reduceScatter shards P C)
+  | .refMoEOp _ x fn routes _, _ => [refMoE fn x routes]
+  | .distMoEOp E x fn routes _, _ => [distMoE E fn x routes]
+  | .seqIR a b, u => evalServingIR a u ++ evalServingIR b u
+
+def applyCollectiveRewrite : ServingIR → ServingIR
+  | .allReduceOp s P C => .allGatherReduceScatterOp s P C
+  | .seqIR a b => .seqIR (applyCollectiveRewrite a) (applyCollectiveRewrite b)
+  | other => other
+
+def applyMoEEPRewrite : ServingIR → ServingIR
+  | .refMoEOp E x fn routes hv => .distMoEOp E x fn routes hv
+  | .seqIR a b => .seqIR (applyMoEEPRewrite a) (applyMoEEPRewrite b)
+  | other => other
+
+/-- Verified Pass 1 (from Rule 4): lower `AllReduce` into `AllGather ∘ ReduceScatter` (FlashComm/Ring). -/
+def collectiveRewritePass : VerifiedTransform ServingIR Unit (List Nat) evalServingIR where
+  apply := applyCollectiveRewrite
+  sound := by
+    intro p u
+    induction p with
+    | allReduceOp s P C => exact allGather_reduceScatter_eq_allReduce s P C
+    | allGatherReduceScatterOp _ _ _ => rfl
+    | refMoEOp _ _ _ _ _ => rfl
+    | distMoEOp _ _ _ _ _ => rfl
+    | seqIR a b iha ihb => simp [applyCollectiveRewrite, evalServingIR, iha, ihb]
+
+/-- Verified Pass 2 (from Rule 4): lower single-node `refMoE` into distributed Top-K `distMoE`. -/
+def moeEPRewritePass : VerifiedTransform ServingIR Unit (List Nat) evalServingIR where
+  apply := applyMoEEPRewrite
+  sound := by
+    intro p u
+    induction p with
+    | allReduceOp _ _ _ => rfl
+    | allGatherReduceScatterOp _ _ _ => rfl
+    | refMoEOp E x fn routes hv =>
+      simp only [applyMoEEPRewrite, evalServingIR]
+      exact congrArg (fun v => [v]) (distMoE_range_eq E fn x routes hv)
+    | distMoEOp _ _ _ _ _ => rfl
+    | seqIR a b iha ihb => simp [applyMoEEPRewrite, evalServingIR, iha, ihb]
+
+/-- 6. End-to-end Composed Serving Optimization Pipeline: composing `collectiveRewritePass`
+    and `moeEPRewritePass` via `verified_transformation_sound` preserves exact IR semantics. -/
+theorem composed_serving_pipeline_sound (p : ServingIR) :
+    evalServingIR
+      ([collectiveRewritePass, moeEPRewritePass].foldl (fun acc t => t.apply acc) p) () =
+      evalServingIR p () :=
+  verified_transformation_sound evalServingIR [collectiveRewritePass, moeEPRewritePass] p ()
 
 end ServingSafety
 
@@ -998,3 +1190,4 @@ end ServingSafety
 #print axioms ServingSafety.concurrent_execution_equivalence
 #print axioms ServingSafety.distributed_execution_equivalence
 #print axioms ServingSafety.speculative_decoding_equivalence
+#print axioms ServingSafety.composed_serving_pipeline_sound

@@ -45,19 +45,20 @@ Table~\ref{tab:contracts} summarizes the 1 unified transformation theorem and 5 
 \texttt{verified\_transformation\_sound} & Composable passes: $\llbracket (T_n\!\circ\!\dots\!\circ\!T_1)(P)\rrbracket = \llbracket P\rrbracket$ \\
 \texttt{memory\_safety\_and\_reclaimability} & Bijection + KV Safety \& Reclaimability + SWA $\Leftrightarrow C\ge W{+}R$ \\
 \texttt{cache\_reuse\_equivalence} & Protocol-derived cache hit $\equiv$ recompute + sched termination \\
-\texttt{concurrent\_execution\_equivalence} & Multi-stream HB DAG determinism + gen-scoped P/D safety \\
-\texttt{distributed\_execution\_equivalence} & Two-sided mesh bijection + Top-$K$ MoE $\sum w_j E_{e_j}(x)$ \\
-\texttt{speculative\_decoding\_equivalence} & Normalized dist ($Z,q{=}0$) + causal \texttt{evalPrefix} rollback $\equiv$ AR \\
+\texttt{concurrent\_execution\_equivalence} & Multi-writer HB DAG determinism + gen-scoped P/D safety \\
+\texttt{distributed\_execution\_equivalence} & Two-sided mesh/CP + $\text{AllReduce}\equiv\text{AG}\circ\text{RS}$ + Top-$K$ MoE \\
+\texttt{speculative\_decoding\_equivalence} & Normalized dist ($Z,q{=}0$) + unified stateful rollback $\equiv$ AR \\
+\texttt{composed\_serving\_pipeline\_sound} & Concrete \texttt{ServingIR} pipeline composing \texttt{VerifiedTransform}s \\
 \bottomrule
 \end{tabular}
-\caption{V3 Proof-Carrying Optimization core in \texttt{formal/ServingSafety.lean}.}
+\caption{V4 Proof-Carrying Optimization core in \texttt{formal/ServingSafety.lean}.}
 \label{tab:contracts}
 \end{table}
 
 \section{Empirical Evaluation}
 
 \paragraph{Verification Latency, Formal Counterexamples, and AST Adapters.}
-On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 6 V3 theorems verify with axiom audit in \textbf{2.47\,s}, all 5 formal counterexample disproofs $\text{Prove}(\neg\text{Contract}(F_{\text{mutated}}))$ verify in \textbf{0.25\,s}, and all 6 core mutations are caught in \textbf{7.80\,s}. Reusing precompiled \texttt{ServingSafety.olean}, our AST adapters verify \texttt{DeepInfer} in \textbf{0.27\,s} (3/3 bindings, 4/4 mutations in 1.06\,s) and \texttt{vLLM~v1} in \textbf{0.25\,s} (1/1 binding, 3/3 mutations in 0.73\,s) with zero engine-specific \texttt{.lean} files.
+On Lean~\texttt{v4.36.0} (Apple Silicon, zero Mathlib), all 7 V4 theorems verify with axiom audit in \textbf{1.67\,s}, all 5 formal counterexample disproofs $\text{Prove}(\neg\text{Contract}(F_{\text{mutated}}))$ (including explicit \texttt{ValidInterleaving} proofs) verify in \textbf{0.26\,s}, and all 6 core mutations are caught in \textbf{9.26\,s}. Reusing precompiled \texttt{ServingSafety.olean}, our AST adapters verify \texttt{DeepInfer} in \textbf{0.27\,s} (3/3 bindings, 4/4 mutations in 1.08\,s) and \texttt{vLLM~v1} in \textbf{0.25\,s} (1/1 binding, 3/3 mutations in 0.80\,s) with zero engine-specific \texttt{.lean} files.
 
 \paragraph{Historical Production Bug Replay (vLLM).}
 Auditing recent bugfix history in \texttt{vllm-project/vllm} surfaced eight real incidents that escaped CI unit tests and directly violate our 17 contracts: premature KV free before async load completion (\textbf{\#32255}), async abort double-free on late receipt (\textbf{\#33377}), missing pinned-buffer event sync in \texttt{\_dummy\_run} (\textbf{\#34866}) and Shared Expert side-stream overlap (\textbf{\#28430}), partial CPU KV block alignment (\textbf{\#28951}), SWA out-of-window block reads (\textbf{\#30887}), speculative recovery/acceptance bugs (\textbf{\#23829}, \textbf{\#29845}), and async PP broadcast deadlocks (\textbf{\#33701}). Six of these failure modes are encoded as named reproducible counterexamples in \texttt{formal/check\_contracts.py --mutation-check}.

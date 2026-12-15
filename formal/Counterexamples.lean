@@ -67,16 +67,31 @@ theorem counterexample_scheduler_reschedule_finished :
 /-! ## 4. Async Multi-Stream Data Race Breaks Interleaving Determinism -/
 
 /-- 4. Formal counterexample: without a `Record ≺ Wait` synchronization edge between
-    Stream 0 (`write buf 42`) and Stream 1 (`read buf`), two valid interleavings
-    `[w, r]` and `[r, w]` observe different values (`42 ≠ 0`). -/
+    Stream 0 (`write buf 42`) and Stream 1 (`read buf`), BOTH `[w, r]` and `[r, w]`
+    are provably `ValidInterleaving`s, yet observe different values (`42 ≠ 0`). -/
 theorem counterexample_stream_race_non_deterministic :
     let initMem : Nat → Nat := fun _ => 0
     let w : StreamEvent := ⟨0, 0, 0, .write 0 42⟩
     let r : StreamEvent := ⟨1, 1, 0, .read 0⟩
-    let tr1 : List StreamEvent := [w, r]   -- write before read
-    let tr2 : List StreamEvent := [r, w]   -- read before write (legal without HB!)
+    let events : List StreamEvent := [w, r]
+    let tr1 : List StreamEvent := [w, r]
+    let tr2 : List StreamEvent := [r, w]
+    ValidInterleaving events tr1 ∧
+    ValidInterleaving events tr2 ∧
     readValueAt initMem tr1 1 0 ≠ readValueAt initMem tr2 0 0 := by
-  decide
+  have hno_hb : ∀ a b, ¬ HB [⟨0, 0, 0, .write 0 42⟩, ⟨1, 1, 0, .read 0⟩] a b := by
+    intro a b hhb
+    induction hhb with
+    | base h1 h2 hedge =>
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h1 h2
+      cases hedge with
+      | progOrder hs hlt => rcases h1 with rfl | rfl <;> rcases h2 with rfl | rfl <;> simp at hs hlt
+      | syncWith hrec _ => rcases h1 with rfl | rfl <;> simp at hrec
+    | trans _ _ ih1 _ => exact ih1
+  refine ⟨?_, ?_, by decide⟩
+  · refine ⟨⟨by decide, ⟨by decide, trivial⟩⟩, fun _ => Iff.rfl, fun a b _ _ hhb => absurd hhb (hno_hb a b)⟩
+  · refine ⟨⟨by decide, ⟨by decide, trivial⟩⟩, ?_, fun a b _ _ hhb => absurd hhb (hno_hb a b)⟩
+    intro e; simp [or_comm]
 
 /-! ## 5. Broken MoE EP Dispatch Dropping Expert 0 Breaks Computation Equivalence -/
 

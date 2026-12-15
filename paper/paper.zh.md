@@ -61,22 +61,23 @@
 0. **`verified_transformation_sound`**：可组合优化流水线正确性——任意有限个合法优化变换 `T₁, …, Tₙ` 的串行组合严格保持语义等价 `⟦(Tₙ ∘ … ∘ T₁)(P)⟧(x) = ⟦P⟧(x)`。
 1. **`memory_safety_and_reclaimability`**：`alignUp` 整除+覆盖+最小性与 `pagedSlot` 双射单射；多步 KV 生命周期同时证明 **Safety（无 UAF/Double-Free/DMA 竞态）** 与 **Reclaimability（`unpin`/`transferComplete`/`release` 均触发空闲回收，彻底消灭传输完释放后的泄漏漏洞）**；以及 SWA 环形缓存**充要定理** `SWARollbackSafe cap W R ↔ W + R ≤ cap`。
 2. **`cache_reuse_equivalence`**：由带 `(modelVer, loraId, quantFmt)` 元数据的 `insert`/`invalidateModel` 缓存协议归纳推导出 `ValidCacheHit ⇒ cached ≡ recompute`（不再直接假设 `hvalid`）；以及多步 Chunked Prefill 调度**严格进展与最终终止性**（`∃ k, activeRemaining = 0`）。
-3. **`concurrent_execution_equivalence`**：基于同流程序序 `ProgramOrder` 与跨流同步 `SyncWith` 构建真正的多流 HB 传递闭包 DAG，证明无数据竞争下**任意合法拓扑交错（Interleaving）读到的值完全相同（等价于串行执行）**；配套带 `generation` 校验的 P/D 所有权协议（`ready ⇒ ¬aborted ∧ kvValid`、`sourceReleased ⇒ AllConsumersDoneGen`）。
-4. **`distributed_execution_equivalence`**：完整的**双向** 3D `(pp, dp, tp) ↔ globalRank` 双射（`g(f(x)) = x ∧ f(g(r)) = r`）、CP/DCP 双射、PP 无缝全覆盖，以及 **Top-K 加权 MoE EP 计算等价** `distMoE = refMoE`（严格等价于单机 `∑ w_j E_{e_j}(x)`，零丢弃、零重复）。
-5. **`speculative_decoding_equivalence`**：实质性使用归一化条件 `natSum p = natSum q` 证明 `Z = ∑(p - q)+ = ∑(q - p)+` 且对每个 token `P_out(i) = p_i`（含 `Z = 0`、`q_i = 0` 边界），以及基于因果计算 `evalPrefix` 的 **KV 回滚状态等价**（`S_spec^commit = S_autoregressive`）。
+3. **`concurrent_execution_equivalence`**：**一般性多 Writer** Happens-Before DAG（`HB events = (ProgramOrder ∪ SyncWith)+`，严格限定在真实事件集内）证明在一般冲突全序 `Conflict(e1, e2) ⇒ HB e1 e2 ∨ HB e2 e1` 下（不再限制唯一写者！），**任意两个无重复合法拓扑交错对所有 buffer 产生完全相同的最终内存状态**；配套带 `generation` 校验的 P/D 所有权协议。
+4. **`distributed_execution_equivalence`**：完整的**双向** 3D mesh 与 CP/DCP 双射（`g∘f = id ∧ f∘g = id`）、PP 无缝全覆盖、**集合通信代数重写** `allGather (reduceScatter X) = allReduce X`，以及 Top-K 加权 MoE EP 计算等价 `distMoE = refMoE`。
+5. **`speculative_decoding_equivalence`**：实质性使用归一化条件 `natSum p = natSum q` 证明拒绝采样分布等价，以及**统一有状态回滚定理** `rollbackCheckpoint s (advanceWithCheckpoints M s D) m = advanceState M s (D.take m)`（同时覆盖 Attention KV、SWA Ring 以及不可直接截断的 GDN/Mamba/Compressor 递归状态）。
+6. **`composed_serving_pipeline_sound`**：将 `collectiveRewritePass` 与 `moeEPRewritePass` 真正实例化为 `VerifiedTransform`，通过 `verified_transformation_sound` 组合证明端到端 `ServingIR` 优化流水线语义等价。
 
 ---
 
 ## 4. 实证评估
 
-### 4.1 V3 旗舰验证、正式反例证伪 `Prove(¬Contract(F_mutated))` 与语义 AST 适配层
+### 4.1 V4 旗舰验证、正式反例证伪 `Prove(¬Contract(F_mutated))` 与语义 AST 适配层
 在普通笔记本（Apple Silicon，纯 Lean `v4.36.0`，零 Mathlib）上实测：
-- **核心 6 条 V3 定理 + 公理审计**：**2.47 秒**（零 `sorryAx`，仅标准内核公理）。
-- **正式反例证伪（`formal/Counterexamples.lean`，5/5）**：**0.25 秒**——由 Lean 内核直接证明 `¬Contract(F_mutated)`：（1）`transferComplete` 漏回收导致的 KV 泄漏；（2）`cap = 5 < 4 + 2` 破坏 SWA 安全性；（3）删掉 `if r.finished` 重调已结束请求；（4）缺少 `Record ≺ Wait` 导致多流交错读出 `42 ≠ 0`；（5）MoE 漏掉 Expert 0 破坏计算等价。
-- **核心突变测试（6/6）**：**7.80 秒**全拦。
+- **核心 7 条 V4 定理 + 公理审计**：**1.67 秒**（零 `sorryAx`，仅标准内核公理）。
+- **正式反例证伪（`formal/Counterexamples.lean`，5/5）**：**0.26 秒**（其中并发反例同时形式化证明了两条竞态轨迹均满足 `ValidInterleaving`）。
+- **核心突变测试（6/6）**：**9.26 秒**全拦。
 - **零重复语义 AST 适配层实测（直接复用 `ServingSafety.olean`）**：
-  - `adapters/deepinfer.py` 对接 `deepseek-ai/DeepInfer`：**3/3** 绑定 **0.27 秒**通过，**4/4** 突变 **1.06 秒**全拦（含 `window_size + 0` 与 `record/copy` 顺序颠倒）。
-  - `adapters/vllm.py` 对接 `vllm-project/vllm`（v1 core）：**1/1** 复合绑定 **0.25 秒**通过，**3/3** 突变 **0.73 秒**全拦（含 `ref_cnt += 1` 提前顺序颠倒）。
+  - `adapters/deepinfer.py` 对接 `deepseek-ai/DeepInfer`：**3/3** 绑定 **0.27 秒**通过，**4/4** 突变 **1.08 秒**全拦。
+  - `adapters/vllm.py` 对接 `vllm-project/vllm`（v1 core）：**1/1** 复合绑定 **0.25 秒**通过，**3/3** 突变 **0.80 秒**全拦。
 
 ### 4.2 真实历史事故回放：8 个 vLLM 线上高危 Bug
 为验证这 17 条通用契约拦截的是**真实逃过 CI 单测的线上高危事故**而非人工构造的玩具样例，我们梳理了开源推理引擎 **vLLM** 的真实 Bugfix 历史，挑出 8 个典型生产事故与对应契约一一映射：

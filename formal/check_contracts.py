@@ -27,6 +27,7 @@ EXPECTED_THEOREMS = [
     "concurrent_execution_equivalence",
     "distributed_execution_equivalence",
     "speculative_decoding_equivalence",
+    "composed_serving_pipeline_sound",
 ]
 
 EXPECTED_COUNTEREXAMPLES = [
@@ -40,8 +41,8 @@ EXPECTED_COUNTEREXAMPLES = [
 MUTATIONS = [
     (
         "vllm_28951_partial_block_align",
-        "def alignUp (n a : Nat) : Nat :=\n  ((n + a - 1) / a) * a",
-        "def alignUp (n a : Nat) : Nat :=\n  (n / a) * a",
+        "def alignUp (n a : Nat) : Nat := ((n + a - 1) / a) * a",
+        "def alignUp (n a : Nat) : Nat := (n / a) * a",
         "memory_safety_and_reclaimability",
     ),
     (
@@ -200,7 +201,7 @@ def main() -> None:
 
     dt_core, dt_ce = verify_clean_and_counterexamples(lean)
     print(
-        f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} V3 flagship theorems verified "
+        f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} V4 flagship theorems verified "
         f"(zero sorryAx, standard axioms only) in {dt_core:.2f}s"
     )
     print(

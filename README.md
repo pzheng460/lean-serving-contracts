@@ -1,6 +1,6 @@
-# lean-serving-contracts (V3)
+# lean-serving-contracts (V4)
 
-**Proof-Carrying Optimization Framework for LLM Serving — 1 composable transformation soundness theorem + 5 flagship equivalence & safety theorems + 5 formal counterexample proofs (`Prove(¬Contract(F_mutated))`), zero Mathlib, ~2.5s verification.**
+**Proof-Carrying Optimization Framework for LLM Serving — composable `VerifiedTransform` pipeline + 5 flagship equivalence & safety theorems (general multi-writer HB determinism, `AllReduce ≡ AllGather ∘ ReduceScatter`, unified stateful speculative rollback) + 5 formal counterexample proofs, zero Mathlib, ~1.67s verification.**
 
 [![Verify Lean 4 Serving Contracts](https://github.com/pzheng460/lean-serving-contracts/actions/workflows/verify.yml/badge.svg)](https://github.com/pzheng460/lean-serving-contracts/actions/workflows/verify.yml)
 
@@ -33,23 +33,24 @@ python3 formal/check_contracts.py --mutation-check
 Observed local output (Apple Silicon, Lean 4.36.0):
 
 ```text
-PASS: 6/6 V3 flagship theorems verified (zero sorryAx, standard axioms only) in 2.47s
-PASS: 5/5 formal counterexamples Prove(¬Contract(F_mutated)) verified in 0.25s
-PASS: 6/6 negative-control mutations caught in 7.80s
+PASS: 7/7 V4 flagship theorems verified (zero sorryAx, standard axioms only) in 1.67s
+PASS: 5/5 formal counterexamples Prove(¬Contract(F_mutated)) verified in 0.26s
+PASS: 6/6 negative-control mutations caught in 9.26s
 ```
 
 ---
 
-## The V3 Proof-Carrying Optimization Core (`formal/ServingSafety.lean`)
+## The V4 Proof-Carrying Optimization Core (`formal/ServingSafety.lean`)
 
 | # | Theorem | Mathematical Property Proved |
 | :-: | :--- | :--- |
 | 0 | `verified_transformation_sound` | Any finite pipeline of verified optimization passes `T₁, …, Tₙ` preserves exact semantics `⟦(Tₙ ∘ … ∘ T₁)(P)⟧(x) = ⟦P⟧(x)` |
 | 1 | `memory_safety_and_reclaimability` | Address bijection/injectivity + multi-step KV lifecycle **Safety AND Reclaimability (no idle-page leak)** + **necessary & sufficient** SWA ring bound `SWARollbackSafe cap W R ↔ W + R ≤ cap` |
 | 2 | `cache_reuse_equivalence` | Protocol-derived `ValidCacheHit` (from `insert`/`invalidateModel` store invariant, no assumed `hvalid`) ⇒ `cached ≡ recompute` + multi-step scheduler **strict progress & termination** (`∃ k, activeRemaining = 0`) |
-| 3 | `concurrent_execution_equivalence` | True multi-stream HB DAG (`ProgramOrder ∪ SyncWith`) ⇒ **race-free interleaving determinism** (all valid interleavings read identical values) + generation-scoped P/D ownership protocol |
-| 4 | `distributed_execution_equivalence` | Full **two-sided** 3D mesh bijection (`g∘f = id ∧ f∘g = id`) + CP/DCP bijection + PP exact partition + **Top-K weighted MoE EP computation equivalence** `distMoE = refMoE` (`∑ w_j E_{e_j}(x)`) |
-| 5 | `speculative_decoding_equivalence` | Normalized rejection sampling (`natSum p = natSum q`, `Z = ∑(p-q)+ = ∑(q-p)+`, `P_out = p`) + **causal `evalPrefix` KV rollback equivalence** (`S_spec^commit = S_autoregressive`) |
+| 3 | `concurrent_execution_equivalence` | **General multi-writer** HB DAG (`(PO ∪ SW)+` scoped to `events`): under `Conflict(e1,e2) ⇒ HB e1 e2 ∨ HB e2 e1`, ANY two valid duplicate-free interleavings produce identical final memory across all buffers + generation-scoped P/D ownership |
+| 4 | `distributed_execution_equivalence` | Full **two-sided** 3D mesh & CP/DCP bijections (`g∘f = id ∧ f∘g = id`) + PP exact partition + **Collective rewrite** `allGather (reduceScatter X) = allReduce X` + Top-K weighted MoE EP `distMoE = refMoE` |
+| 5 | `speculative_decoding_equivalence` | Normalized rejection sampling (`natSum p = natSum q`, `Z = ∑(p-q)+ = ∑(q-p)+`, `P_out = p`) + **Unified Stateful Rollback** `rollbackCheckpoint s (advanceWithCheckpoints M s D) m = advanceState M s (D.take m)` (covering Attention KV, SWA Ring, GDN/Mamba & Compressor states) |
+| 6 | `composed_serving_pipeline_sound` | Concrete `ServingIR` pipeline instantiating `collectiveRewritePass` and `moeEPRewritePass` as `VerifiedTransform`s and composing them via `verified_transformation_sound` |
 
 ### Formal Counterexample Proofs (`formal/Counterexamples.lean`)
 
@@ -58,7 +59,7 @@ PASS: 6/6 negative-control mutations caught in 7.80s
 | 1 | `counterexample_kv_leak_without_transfer_recycle` | `alloc → startTransfer → release → brokenTransferComplete` reaches a leaked idle page (`¬ PageSafeAndReclaimable`) |
 | 2 | `counterexample_swa_insufficient_ring` | `W = 4, R = 2, cap = 5 < W + R` violates `SWARollbackSafe 5 4 2` |
 | 3 | `counterexample_scheduler_reschedule_finished` | Dropping `if r.finished` grants `> 0` tokens to a finished request |
-| 4 | `counterexample_stream_race_non_deterministic` | Missing `Record ≺ Wait` yields two legal interleavings reading `42 ≠ 0` |
+| 4 | `counterexample_stream_race_non_deterministic` | Missing `Record ≺ Wait` yields two provably `ValidInterleaving` traces reading `42 ≠ 0` |
 | 5 | `counterexample_moe_missing_expert` | Shifting expert buckets drops Expert 0 (`brokenDistMoE ≠ refMoE`) |
 
 ---

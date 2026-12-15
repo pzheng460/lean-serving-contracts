@@ -61,22 +61,23 @@ All proofs live in `formal/ServingSafety.lean` (zero Mathlib) paired with formal
 0. **`verified_transformation_sound`**: Composable optimization pipeline soundness—any finite sequence of verified transforms `T₁, …, Tₙ` preserves observable semantics `⟦(Tₙ ∘ … ∘ T₁)(P)⟧(x) = ⟦P⟧(x)`.
 1. **`memory_safety_and_reclaimability`**: `alignUp` exactness + `pagedSlot` bijection/injectivity; multi-step KV lifecycle preserving both **Safety** (no UAF/double-free/DMA-race) and **Reclaimability** (unpin/transferComplete/release all recycle idle pages, eliminating the transfer-then-release leak); plus the **necessary and sufficient** SWA ring bound `SWARollbackSafe cap W R ↔ W + R ≤ cap`.
 2. **`cache_reuse_equivalence`**: Protocol-derived `ValidCacheHit` (inductively maintained across `insert` and `invalidateModel` with `(modelVer, loraId, quantFmt)` metadata—no assumed `hvalid`) implying `cached ≡ recompute`; plus multi-step chunked-prefill scheduler **strict progress and termination** (`∃ k, activeRemaining = 0`).
-3. **`concurrent_execution_equivalence`**: True multi-stream Happens-Before DAG (`HB = (ProgramOrder ∪ SyncWith)+`) proving **race-free interleaving determinism** (every valid interleaving observes identical read values, matching serial execution); plus generation-scoped P/D ownership (`ready ⇒ ¬aborted ∧ kvValid`, `sourceReleased ⇒ AllConsumersDoneGen`).
-4. **`distributed_execution_equivalence`**: Full **two-sided** 3D `(pp, dp, tp) ↔ globalRank` bijection (`g(f(x)) = x ∧ f(g(r)) = r`), CP/DCP bijection, PP contiguous partition, and **Top-K weighted MoE EP computation equivalence** `distMoE = refMoE` (`∑ w_j E_{e_j}(x)`).
-5. **`speculative_decoding_equivalence`**: Normalized rejection sampling (substantively using `natSum p = natSum q` to prove `Z = ∑(p - q)+ = ∑(q - p)+` and `P_out(i) = p_i` including `Z = 0` and `q_i = 0`) plus **causal `evalPrefix` KV rollback equivalence** (`S_spec^commit = S_autoregressive`).
+3. **`concurrent_execution_equivalence`**: **General multi-writer** Happens-Before DAG (`HB events = (ProgramOrder ∪ SyncWith)+` scoped to `events`) proving that under `Conflict(e1, e2) ⇒ HB e1 e2 ∨ HB e2 e1` (no unique-writer assumption!), ANY two valid duplicate-free interleavings produce identical final memory across all buffers; plus generation-scoped P/D ownership (`ready ⇒ ¬aborted ∧ kvValid`, `sourceReleased ⇒ AllConsumersDoneGen`).
+4. **`distributed_execution_equivalence`**: Full **two-sided** 3D `(pp, dp, tp) ↔ globalRank` and interleaved CP/DCP bijections (`g(f(x)) = x ∧ f(g(r)) = r`), PP contiguous partition, **collective communication rewrite** `allGather (reduceScatter X) = allReduce X`, and Top-K weighted MoE EP computation equivalence `distMoE = refMoE`.
+5. **`speculative_decoding_equivalence`**: Normalized rejection sampling (substantively using `natSum p = natSum q` to prove `Z = ∑(p - q)+ = ∑(q - p)+` and `P_out(i) = p_i`) plus **Unified Stateful Rollback** `rollbackCheckpoint s (advanceWithCheckpoints M s D) m = advanceState M s (D.take m)` covering Attention KV, SWA Ring, and non-truncatable GDN/Mamba/Compressor recurrent states.
+6. **`composed_serving_pipeline_sound`**: Concrete `ServingIR` instantiating `collectiveRewritePass` and `moeEPRewritePass` as `VerifiedTransform`s and composing them end-to-end via `verified_transformation_sound`.
 
 ---
 
 ## 4. Empirical Evaluation
 
-### 4.1 V3 Flagship Verification, Formal Counterexample Disproofs & AST Adapters
+### 4.1 V4 Flagship Verification, Formal Counterexample Disproofs & AST Adapters
 Using Lean `v4.36.0` (Apple Silicon, zero Mathlib):
-- **Core V3 theorems + axiom audit (6/6):** **2.47 seconds** (zero `sorryAx`, standard kernel axioms only).
-- **Formal counterexample proofs (`formal/Counterexamples.lean`, 5/5):** **0.25 seconds**—formally proving `¬Contract(F_mutated)` in Lean for (1) KV transfer-complete recycle leak, (2) insufficient SWA ring (`cap = 5 < 4 + 2`), (3) scheduler rescheduling finished requests, (4) unsynchronized multi-stream read non-determinism (`42 ≠ 0`), and (5) MoE missing Expert 0.
-- **Core in-memory mutations (6/6):** **7.80 seconds**.
+- **Core V4 theorems + axiom audit (7/7):** **1.67 seconds** (zero `sorryAx`, standard kernel axioms only).
+- **Formal counterexample proofs (`formal/Counterexamples.lean`, 5/5):** **0.26 seconds**—formally proving `¬Contract(F_mutated)` in Lean (including explicit `ValidInterleaving` proofs for both racing traces in the concurrency counterexample).
+- **Core in-memory mutations (6/6):** **9.26 seconds**.
 - **Zero-duplication AST adapters (reusing precompiled `ServingSafety.olean`):**
-  - `adapters/deepinfer.py` against `deepseek-ai/DeepInfer`: **3/3** bindings in **0.27 s**, **4/4** mutations caught in **1.06 s** (including verbatim `window_size + 0` and `record_event`/`out.copy_` order inversion).
-  - `adapters/vllm.py` against `vllm-project/vllm` (v1 core): **1/1** combined binding in **0.25 s**, **3/3** mutations caught in **0.73 s** (including `ref_cnt += 1` before `free_block_queue.remove` order inversion).
+  - `adapters/deepinfer.py` against `deepseek-ai/DeepInfer`: **3/3** bindings in **0.27 s**, **4/4** mutations caught in **1.08 s**.
+  - `adapters/vllm.py` against `vllm-project/vllm` (v1 core): **1/1** combined binding in **0.25 s**, **3/3** mutations caught in **0.80 s**.
 
 ### 4.2 Historical Production Bug Replay: 8 Real vLLM Incidents
 To test whether our 17 universal contracts correspond to **real bugs that escaped conventional CI unit tests**—rather than synthetic toy mutations—we audited recent production bugfix commits in **vLLM** (`vllm-project/vllm`) and mapped eight high-severity incidents directly to our contracts:

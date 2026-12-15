@@ -142,18 +142,20 @@ theorem refines_memory_safety_and_swa (n d a W R : Nat) (hd : 0 < d) (ha : 0 < a
 
 -- 2. Extracted AST stream event sequence numbers prove HB(write, read) across streams
 theorem refines_concurrent_hb_determinism :
-    ServingSafety.HB
-      ⟨0, 1, {w_seq}, .write 0 1⟩
-      ⟨3, 0, {read_seq}, .read 0⟩ := by
+    let eW : ServingSafety.StreamEvent := ⟨0, 1, {w_seq}, .write 0 1⟩
+    let eR : ServingSafety.StreamEvent := ⟨1, 1, {rec_seq}, .record 0⟩
+    let eT : ServingSafety.StreamEvent := ⟨2, 0, {wait_seq}, .wait 0⟩
+    let eD : ServingSafety.StreamEvent := ⟨3, 0, {read_seq}, .read 0⟩
+    ServingSafety.HB [eW, eR, eT, eD] eW eD := by
   exact ServingSafety.HB.trans
-    (ServingSafety.HB.base
+    (ServingSafety.HB.base (by simp) (by simp)
       (@ServingSafety.HBEdge.progOrder
         ⟨0, 1, {w_seq}, .write 0 1⟩ ⟨1, 1, {rec_seq}, .record 0⟩ rfl (by decide)))
     (ServingSafety.HB.trans
-      (ServingSafety.HB.base
+      (ServingSafety.HB.base (by simp) (by simp)
         (@ServingSafety.HBEdge.syncWith
           ⟨1, 1, {rec_seq}, .record 0⟩ ⟨2, 0, {wait_seq}, .wait 0⟩ 0 rfl rfl))
-      (ServingSafety.HB.base
+      (ServingSafety.HB.base (by simp) (by simp)
         (@ServingSafety.HBEdge.progOrder
           ⟨2, 0, {wait_seq}, .wait 0⟩ ⟨3, 0, {read_seq}, .read 0⟩ rfl (by decide))))
 
@@ -161,11 +163,9 @@ theorem refines_concurrent_hb_determinism :
 theorem refines_distributed_sharding (dpSize cpSize enp dp cp : Nat)
     (hdp : dp < dpSize) (hcp : cp < cpSize) :
     ServingSafety.meshRank dpSize cpSize 0 dp cp < prodWorldSize dpSize cpSize enp := by
-  have hpos : 0 < 1 * dpSize * cpSize :=
-    Nat.mul_pos (Nat.mul_pos (by omega) (by omega)) (by omega)
   have h := (ServingSafety.distributed_execution_equivalence
-    1 dpSize cpSize 0 dp cp 0 0 1 1 1 0 (by omega) hdp hcp hpos
-    (by omega) (by omega) (by omega) 1 0 (fun _ x => x) [] (fun _ hm => by cases hm)).1.1
+    1 dpSize cpSize 0 dp cp 0 0 0 0 1 1 1 0 (by omega) hdp hcp (by omega)
+    (by omega) (by omega) (by omega) [] 0 0 1 0 (fun _ x => x) [] (fun _ hm => by cases hm)).1.1
   simp only [Nat.one_mul] at h
   unfold prodWorldSize
   exact Nat.lt_of_lt_of_le h (Nat.le_max_right _ _)
