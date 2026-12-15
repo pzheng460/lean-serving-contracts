@@ -1,4 +1,4 @@
-"""AST semantic adapter binding `vllm-project/vllm` (v1 core) directly to V3 `formal/ServingSafety.lean`.
+"""AST semantic adapter binding `vllm-project/vllm` (v1 core) directly to `formal/ServingSafety.lean`.
 
 Zero engine-specific `.lean` proof files: reuses `ServingSafety.olean` directly.
 """
@@ -80,7 +80,7 @@ def prodTouchOrdered : Bool := {b(touch_ok)}
 def prodFreeOrdered : Bool := {b(free_ok)}
 
 -- Verbatim `round_up` + ordered `BlockPool.touch`/`free_blocks` transitions bind directly
--- to V3 `ServingSafety.memory_safety_and_reclaimability` (Safety + Reclaimability)
+-- to `ServingSafety.memory_safety_and_reclaimability` (Safety + Reclaimability)
 theorem refines_memory_safety_and_reclaimability
     (x y m : Nat) (hy : 0 < y) (hcov : x ≤ m) (hdiv : m % y = 0)
     (s0 : ServingSafety.PageState) (hsafe : ServingSafety.PageSafeAndReclaimable s0)

@@ -1,9 +1,9 @@
 /-!
-# ServingSafety (V4): Proof-Carrying Optimization Framework for LLM Serving
+# ServingSafety: Proof-Carrying Optimization Framework for LLM Serving
 
 Zero-dependency Lean 4 (`v4.36.0`, zero Mathlib) formalization of a
 **Proof-Carrying Optimization** framework for autonomous LLM serving
-optimization (RSI). V4 delivers:
+optimization (RSI). The core library establishes:
 
   0. `verified_transformation_sound`   — Composable optimization soundness (`Legal(T) ⇒ ⟦T(P)⟧ = ⟦P⟧`)
                                          with concrete `VerifiedTransform` instances for Rules 2–5

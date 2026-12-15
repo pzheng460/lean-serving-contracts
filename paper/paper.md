@@ -9,7 +9,7 @@
 
 Autonomous coding agents are increasingly used to perform Recursive Self-Improvement (RSI) on Large Language Model (LLM) serving engines—iteratively optimizing operators, graph capture, scheduling, and disaggregated Prefill/Decode (P/D) pipelines. While agents accelerate code generation, subtle regressions in KV-cache paging, multi-stream synchronization, asynchronous P/D handoffs, distributed parallelism sharding, or speculative decoding cause silent accuracy corruption, memory leaks, or device hangs that conventional unit tests frequently miss. Conversely, full-engine formal verification is too slow and tightly coupled to framework-private internals, bottlenecking RSI iteration velocity.
 
-We advocate a **Proof-Carrying Optimization** methodology for autonomous LLM serving optimization: rather than proving an entire serving engine—or accumulating shallow safety predicates—we establish a composable transformation soundness principle (`verified_transformation_sound`: `Legal(T) ⇒ ⟦T(P)⟧ = ⟦P⟧`) together with **5 flagship cross-framework theorems** in pure, zero-dependency Lean 4 (`v4.36.0`, zero Mathlib): (1) Memory Safety, Reclaimability (no idle-page leak), and the necessary-and-sufficient SWA ring bound `SWARollbackSafe cap W R ↔ W + R ≤ cap`; (2) Protocol-derived Prefix-Cache Equivalence and multi-step Scheduler Termination; (3) Multi-stream Happens-Before DAG Interleaving Determinism and generation-scoped P/D Ownership; (4) Two-sided Distributed Sharding Bijection and Top-K Weighted MoE EP Computation Equivalence; and (5) Normalized Speculative Decoding Distribution and Causal KV Rollback Equivalence. Instead of relying solely on proof-script breakage for mutation testing, we pair our library with `formal/Counterexamples.lean`, which formally proves `¬Contract(F_mutated)` for 5 concrete broken variants. Our V3 core verifies in **2.47 s**, proves **5/5** formal counterexamples in **0.25 s**, catches **6/6** core mutations, and binds directly to real `DeepInfer` (`0.27 s`, 4/4 mutations) and `vLLM v1` (`0.25 s`, 3/3 mutations) codebases with zero engine-specific `.lean` files.
+We advocate a **Proof-Carrying Optimization** methodology for autonomous LLM serving optimization: rather than proving an entire serving engine—or accumulating shallow safety predicates—we establish a composable transformation soundness principle (`verified_transformation_sound`: `Legal(T) ⇒ ⟦T(P)⟧ = ⟦P⟧`) together with **5 flagship cross-framework theorems** in pure, zero-dependency Lean 4 (`v4.36.0`, zero Mathlib): (1) Memory Safety, Reclaimability (no idle-page leak), and the necessary-and-sufficient SWA ring bound `SWARollbackSafe cap W R ↔ W + R ≤ cap`; (2) Protocol-derived Prefix-Cache Equivalence and multi-step Scheduler Termination; (3) Multi-stream Happens-Before DAG Interleaving Determinism and generation-scoped P/D Ownership; (4) Two-sided Distributed Sharding Bijection and Top-K Weighted MoE EP Computation Equivalence; and (5) Normalized Speculative Decoding Distribution and Causal KV Rollback Equivalence. Instead of relying solely on proof-script breakage for mutation testing, we pair our library with `formal/Counterexamples.lean`, which formally proves `¬Contract(F_mutated)` for 5 concrete broken variants. Our core suite verifies in **1.67 s** (7/7 theorems), proves **5/5** formal counterexamples in **0.26 s**, catches **6/6** core mutations, and binds directly to real `DeepInfer` (`0.27 s`, 4/4 mutations) and `vLLM v1` (`0.25 s`, 3/3 mutations) codebases with zero engine-specific `.lean` files.
 
 ---
 
@@ -54,7 +54,7 @@ Finally, for concurrency and cross-process boundaries that static proofs cannot 
 
 ---
 
-## 3. The V3 Proof-Carrying Optimization Core (1 Unified + 5 Flagship Theorems)
+## 3. The Proof-Carrying Optimization Core (Composable Transforms + 5 Flagship Theorems)
 
 All proofs live in `formal/ServingSafety.lean` (zero Mathlib) paired with formal counterexample disproofs in `formal/Counterexamples.lean`:
 
@@ -70,9 +70,9 @@ All proofs live in `formal/ServingSafety.lean` (zero Mathlib) paired with formal
 
 ## 4. Empirical Evaluation
 
-### 4.1 V4 Flagship Verification, Formal Counterexample Disproofs & AST Adapters
+### 4.1 Core Theorem Verification, Formal Counterexample Disproofs & AST Adapters
 Using Lean `v4.36.0` (Apple Silicon, zero Mathlib):
-- **Core V4 theorems + axiom audit (7/7):** **1.67 seconds** (zero `sorryAx`, standard kernel axioms only).
+- **Core theorems + axiom audit (7/7):** **1.67 seconds** (zero `sorryAx`, standard kernel axioms only).
 - **Formal counterexample proofs (`formal/Counterexamples.lean`, 5/5):** **0.26 seconds**—formally proving `¬Contract(F_mutated)` in Lean (including explicit `ValidInterleaving` proofs for both racing traces in the concurrency counterexample).
 - **Core in-memory mutations (6/6):** **9.26 seconds**.
 - **Zero-duplication AST adapters (reusing precompiled `ServingSafety.olean`):**

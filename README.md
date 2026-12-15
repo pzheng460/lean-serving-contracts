@@ -1,10 +1,10 @@
-# lean-serving-contracts (V4)
+# lean-serving-contracts
 
 **Proof-Carrying Optimization Framework for LLM Serving — composable `VerifiedTransform` pipeline + 5 flagship equivalence & safety theorems (general multi-writer HB determinism, `AllReduce ≡ AllGather ∘ ReduceScatter`, unified stateful speculative rollback) + 5 formal counterexample proofs, zero Mathlib, ~1.67s verification.**
 
 [![Verify Lean 4 Serving Contracts](https://github.com/pzheng460/lean-serving-contracts/actions/workflows/verify.yml/badge.svg)](https://github.com/pzheng460/lean-serving-contracts/actions/workflows/verify.yml)
 
-Modern LLM serving engines (vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes) are increasingly optimized by autonomous coding agents (Recursive Self-Improvement, RSI). V3 evolves this repository from a static safety-predicate checklist into a **Proof-Carrying Optimization foundation** in pure, zero-dependency Lean 4 (`v4.36.0`, zero Mathlib):
+Modern LLM serving engines (vLLM, SGLang, DeepInfer, and production NPU/GPU runtimes) are increasingly optimized by autonomous coding agents (Recursive Self-Improvement, RSI). This repository provides a **Proof-Carrying Optimization foundation** in pure, zero-dependency Lean 4 (`v4.36.0`, zero Mathlib):
 
 - **Composable Verified Transformations**: `Legal(T) ⇒ ∀ x ∈ D, ⟦T(P)⟧(x) = ⟦P⟧(x)`, closed under sequential optimization passes.
 - **5 Flagship Deep Theorems** in [`formal/ServingSafety.lean`](formal/ServingSafety.lean) covering Memory Safety & Reclaimability, Cache Reuse & Scheduler Termination, Multi-Stream HB Determinism & Generation-Scoped P/D Ownership, Two-Sided Distributed Sharding & Top-K Weighted MoE Equivalence, and Normalized Speculative Decoding & Causal KV Rollback Equivalence.
@@ -23,7 +23,7 @@ Modern LLM serving engines (vLLM, SGLang, DeepInfer, and production NPU/GPU runt
 Requires [elan / Lean 4](https://github.com/leanprover/elan) (toolchain pinned in [`formal/lean-toolchain`](formal/lean-toolchain): `leanprover/lean4:v4.36.0`) and Python 3.10+.
 
 ```bash
-# 1. Verify all 6 V3 theorems + 5 formal counterexample proofs (zero sorryAx / custom axioms)
+# 1. Verify all 7 core theorems + 5 formal counterexample proofs (zero sorryAx / custom axioms)
 python3 formal/check_contracts.py
 
 # 2. Also run all 6 in-memory negative-control mutation checks
@@ -33,14 +33,14 @@ python3 formal/check_contracts.py --mutation-check
 Observed local output (Apple Silicon, Lean 4.36.0):
 
 ```text
-PASS: 7/7 V4 flagship theorems verified (zero sorryAx, standard axioms only) in 1.67s
+PASS: 7/7 core theorems verified (zero sorryAx, standard axioms only) in 1.67s
 PASS: 5/5 formal counterexamples Prove(¬Contract(F_mutated)) verified in 0.26s
 PASS: 6/6 negative-control mutations caught in 9.26s
 ```
 
 ---
 
-## The V4 Proof-Carrying Optimization Core (`formal/ServingSafety.lean`)
+## Proof-Carrying Optimization Core (`formal/ServingSafety.lean`)
 
 | # | Theorem | Mathematical Property Proved |
 | :-: | :--- | :--- |
@@ -89,7 +89,7 @@ python3 adapters/cli.py --engine vllm      --repo /path/to/vllm      --mutate
 .
 ├── formal/
 │   ├── lean-toolchain        # Pinned Lean 4.36.0
-│   ├── ServingSafety.lean    # V3 Proof-Carrying Optimization core (1 unified + 5 flagship theorems)
+│   ├── ServingSafety.lean    # Proof-Carrying Optimization core (7 theorems)
 │   ├── Counterexamples.lean  # 5 formal Lean proofs of ¬Contract(F_mutated)
 │   └── check_contracts.py    # Core verification + counterexamples + 6 mutation checks
 ├── adapters/

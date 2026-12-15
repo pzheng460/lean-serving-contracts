@@ -9,7 +9,7 @@
 
 越来越多的大语言模型（LLM）推理引擎开始引入自主编程智能体（Coding Agent）执行递归自我改进（Recursive Self-Improvement, RSI）——自动迭代优化算子、静态图捕获、批调度与 Prefill/Decode（P/D）分离流水线。虽然 Agent 写代码极快，但在 KV Cache 分页、多流同步、异步 P/D 交接、分布式并行切分或投机解码中的细微缺陷，往往会引发静默精度漂移、慢速显存泄露或多卡真机死锁；这类问题常规单元测试极难拦截。然而，若直接对整个推理引擎做全量形式化验证，又会因为证明缓慢、与框架私有细节强耦合而拖垮 RSI 的迭代速度。
 
-本文提出面向自主 LLM 推理优化的**携证优化框架（Proof-Carrying Optimization）**：不对整套引擎做全量证明，也不止步于浅层安全谓词检查，而是在零外部依赖的纯 Lean 4（`v4.36.0`）中建立可组合优化变换正确性原理（`verified_transformation_sound`：`Legal(T) ⇒ ⟦T(P)⟧ = ⟦P⟧`）及 **5 大旗舰跨框架定理**：（1）内存安全、**可回收性（Reclaimability 无泄漏）**与 SWA 环形缓存**充要下界** `SWARollbackSafe cap W R ↔ W + R ≤ cap`；（2）由缓存协议推导的 `ValidCacheHit ⇒ 复用 ≡ 重算` 与多步调度**严格进展及终止性**；（3）真正的多流 Happens-Before DAG **无竞争交错确定性**与带 Generation 作用域的 P/D 所有权协议；（4）双向分布式切分双射与 **Top-K 加权 MoE EP 计算等价** `∑ w_j E_{e_j}(x)`；（5）实质性使用归一化条件 `∑p = ∑q` 的投机解码分布等价与基于因果计算 `evalPrefix` 的 KV 回滚状态等价。方法论上，我们新增 `formal/Counterexamples.lean`，由 Lean 4 内核**正式证明 `¬Contract(F_mutated)`**（5 个显式反例），彻底超越“仅看旧证明脚本编不过”的突变检验。V3 核心 **2.47 秒**全绿通过、**5/5** 反例证伪 **0.25 秒**通过、拦截 **6/6** 核心突变，并零重复复用对接真实 `DeepInfer`（`0.27 s`，4/4 突变）与 `vLLM v1`（`0.25 s`，3/3 突变）。
+本文提出面向自主 LLM 推理优化的**携证优化框架（Proof-Carrying Optimization）**：不对整套引擎做全量证明，也不止步于浅层安全谓词检查，而是在零外部依赖的纯 Lean 4（`v4.36.0`）中建立可组合优化变换正确性原理（`verified_transformation_sound`：`Legal(T) ⇒ ⟦T(P)⟧ = ⟦P⟧`）及 **5 大旗舰跨框架定理**：（1）内存安全、**可回收性（Reclaimability 无泄漏）**与 SWA 环形缓存**充要下界** `SWARollbackSafe cap W R ↔ W + R ≤ cap`；（2）由缓存协议推导的 `ValidCacheHit ⇒ 复用 ≡ 重算` 与多步调度**严格进展及终止性**；（3）真正的多流 Happens-Before DAG **无竞争交错确定性**与带 Generation 作用域的 P/D 所有权协议；（4）双向分布式切分双射与 **Top-K 加权 MoE EP 计算等价** `∑ w_j E_{e_j}(x)`；（5）实质性使用归一化条件 `∑p = ∑q` 的投机解码分布等价与基于因果计算 `evalPrefix` 的 KV 回滚状态等价。方法论上，我们新增 `formal/Counterexamples.lean`，由 Lean 4 内核**正式证明 `¬Contract(F_mutated)`**（5 个显式反例），彻底超越“仅看旧证明脚本编不过”的突变检验。核心套件（7 条定理）**1.67 秒**全绿通过、**5/5** 反例证伪 **0.26 秒**通过、拦截 **6/6** 核心突变，并零重复复用对接真实 `DeepInfer`（`0.27 s`，4/4 突变）与 `vLLM v1`（`0.25 s`，3/3 突变）。
 
 ---
 
@@ -54,7 +54,7 @@
 
 ---
 
-## 3. V3 携证优化核心（1 条统一定理 + 5 大旗舰等价定理）
+## 3. 携证优化核心（可组合优化变换 + 5 大旗舰等价定理）
 
 全部证明位于唯一真源库 [`formal/ServingSafety.lean`](../formal/ServingSafety.lean)（零 Mathlib），并配套正式反例证伪模块 [`formal/Counterexamples.lean`](../formal/Counterexamples.lean)：
 
@@ -70,9 +70,9 @@
 
 ## 4. 实证评估
 
-### 4.1 V4 旗舰验证、正式反例证伪 `Prove(¬Contract(F_mutated))` 与语义 AST 适配层
+### 4.1 核心定理验证、正式反例证伪 `Prove(¬Contract(F_mutated))` 与语义 AST 适配层
 在普通笔记本（Apple Silicon，纯 Lean `v4.36.0`，零 Mathlib）上实测：
-- **核心 7 条 V4 定理 + 公理审计**：**1.67 秒**（零 `sorryAx`，仅标准内核公理）。
+- **核心 7 条定理 + 公理审计**：**1.67 秒**（零 `sorryAx`，仅标准内核公理）。
 - **正式反例证伪（`formal/Counterexamples.lean`，5/5）**：**0.26 秒**（其中并发反例同时形式化证明了两条竞态轨迹均满足 `ValidInterleaving`）。
 - **核心突变测试（6/6）**：**9.26 秒**全拦。
 - **零重复语义 AST 适配层实测（直接复用 `ServingSafety.olean`）**：

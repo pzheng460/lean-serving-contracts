@@ -1,4 +1,4 @@
-"""AST semantic adapter binding `deepseek-ai/DeepInfer` directly to V3 `formal/ServingSafety.lean`.
+"""AST semantic adapter binding `deepseek-ai/DeepInfer` directly to `formal/ServingSafety.lean`.
 
 Zero engine-specific `.lean` proof files: reuses `ServingSafety.olean` directly.
 """
@@ -120,7 +120,7 @@ def prodAlign (numerator denominator alignment : Nat) : Nat := {align_expr}
 def prodSwaCap (window rollback : Nat) : Nat := {swa_expr}
 def prodWorldSize (dp cp enp : Nat) : Nat := {world_expr}
 
--- 1. Verbatim alignment & SWA capacity formulas bind directly to V3 memory_safety_and_reclaimability
+-- 1. Verbatim alignment & SWA capacity formulas bind directly to ServingSafety.memory_safety_and_reclaimability
 theorem refines_memory_safety_and_swa (n d a W R : Nat) (hd : 0 < d) (ha : 0 < a) (hW : 0 < W) :
     ((prodAlign n d a * d) % (d * a) = 0 ∧ n ≤ prodAlign n d a * d) ∧
     ServingSafety.SWARollbackSafe (prodSwaCap W R) W R := by

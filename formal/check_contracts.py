@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify V3 Proof-Carrying Optimization theorems, formal counterexamples, and mutations."""
+"""Verify Proof-Carrying Optimization theorems, formal counterexamples, and mutations."""
 
 from __future__ import annotations
 
@@ -201,7 +201,7 @@ def main() -> None:
 
     dt_core, dt_ce = verify_clean_and_counterexamples(lean)
     print(
-        f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} V4 flagship theorems verified "
+        f"PASS: {len(EXPECTED_THEOREMS)}/{len(EXPECTED_THEOREMS)} core theorems verified "
         f"(zero sorryAx, standard axioms only) in {dt_core:.2f}s"
     )
     print(
