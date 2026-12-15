@@ -1,13 +1,6 @@
-"""AST semantic adapter binding `vllm-project/vllm` (v1 core) directly to `formal/ServingSafety.lean` (V2).
+"""AST semantic adapter binding `vllm-project/vllm` (v1 core) directly to V3 `formal/ServingSafety.lean`.
 
-Key soundness guarantees:
-  - `round_up` is translated verbatim from Python AST into Lean `Nat` and unified
-    with `ServingSafety.alignUp` via definitional equality (`rfl`).
-  - `BlockPool.touch` and `BlockPool.free_blocks` are verified by **exact AST
-    statement execution order** (e.g., `free_block_queue.remove` strictly before
-    `ref_cnt += 1`, and `ref_cnt -= 1` strictly before `append_n` filtered by
-    `ref_cnt == 0 and not is_null`), mapping directly to `ServingSafety.PageStep`
-    transitions and `ServingSafety.kv_lifecycle_invariant`.
+Zero engine-specific `.lean` proof files: reuses `ServingSafety.olean` directly.
 """
 
 from __future__ import annotations
@@ -24,11 +17,8 @@ def _extract_round_up(math_src: str) -> str:
 
 
 def _extract_block_pool_order(pool_src: str) -> tuple[bool, bool]:
-    """Verify exact AST statement order in `BlockPool.touch` and `BlockPool.free_blocks`."""
     tree = ast.parse(pool_src)
 
-    # 1. `touch`: inside `for block in blocks:`, `if ref_cnt == 0 and not is_null: remove`
-    #    must appear at a strictly smaller statement index than `block.ref_cnt += 1`.
     touch_fn = find_func(tree, "touch", class_name="BlockPool")
     touch_ordered = False
     for stmt in touch_fn.body:
@@ -48,8 +38,6 @@ def _extract_block_pool_order(pool_src: str) -> tuple[bool, bool]:
             if idx_remove is not None and idx_inc is not None and idx_remove < idx_inc:
                 touch_ordered = True
 
-    # 2. `free_blocks`: `for block in blocks_list: block.ref_cnt -= 1` must appear
-    #    strictly before `self.free_block_queue.append_n([block ... if ref_cnt == 0 and not is_null])`.
     free_fn = find_func(tree, "free_blocks", class_name="BlockPool")
     idx_dec: int | None = None
     idx_append: int | None = None
@@ -75,8 +63,7 @@ class VLLMAdapter(EngineAdapter):
         "vllm/v1/core/block_pool.py",
     )
     reused_contracts = (
-        "refines_kv_address_bijection",
-        "refines_kv_lifecycle_touch_and_free",
+        "refines_memory_safety_and_reclaimability",
     )
 
     def emit_binding_lean(self, sources: dict[str, str]) -> str:
@@ -88,32 +75,23 @@ class VLLMAdapter(EngineAdapter):
 
 namespace AdapterBinding
 
--- Verbatim AST-extracted definitions from vLLM v1 production sources:
 def prodRoundUp (x y : Nat) : Nat := {round_up_expr}
 def prodTouchOrdered : Bool := {b(touch_ok)}
 def prodFreeOrdered : Bool := {b(free_ok)}
 
--- 1. Exact definitional equality with ServingSafety.alignUp -> inherits kv_address_bijection
-theorem refines_kv_address_bijection (x y m : Nat) (hy : 0 < y) (hcov : x ≤ m) (hdiv : m % y = 0) :
-    prodRoundUp x y % y = 0 ∧ x ≤ prodRoundUp x y ∧ prodRoundUp x y ≤ m := by
-  have heq : prodRoundUp x y = ServingSafety.alignUp x y := rfl
-  rw [heq]
-  have h := (ServingSafety.kv_address_bijection x y 0 0 1 0 0 hy (by omega) (by omega)).1
-  exact ⟨h.1, h.2.1, h.2.2 m hcov hdiv⟩
-
--- 2. Ordered AST transitions of BlockPool.touch + BlockPool.free_blocks instantiate
---    multi-step ServingSafety.PageReachable -> inherits kv_lifecycle_invariant
-theorem refines_kv_lifecycle_touch_and_free (s0 : ServingSafety.PageState)
-    (hsafe : ServingSafety.PageSafe s0) (halloc : s0.allocated = true) :
+-- Verbatim `round_up` + ordered `BlockPool.touch`/`free_blocks` transitions bind directly
+-- to V3 `ServingSafety.memory_safety_and_reclaimability` (Safety + Reclaimability)
+theorem refines_memory_safety_and_reclaimability
+    (x y m : Nat) (hy : 0 < y) (hcov : x ≤ m) (hdiv : m % y = 0)
+    (s0 : ServingSafety.PageState) (hsafe : ServingSafety.PageSafeAndReclaimable s0)
+    (halloc : s0.allocated = true) :
     prodTouchOrdered = true ∧ prodFreeOrdered = true ∧
-    ServingSafety.PageSafe
+    (prodRoundUp x y % y = 0 ∧ x ≤ prodRoundUp x y ∧ prodRoundUp x y ≤ m) ∧
+    ServingSafety.PageSafeAndReclaimable
       {{ s0 with
           refCount := s0.refCount + 1 - 1
           inFreeQueue :=
-            false ||
-              (decide (s0.refCount + 1 - 1 = 0) && !s0.pinned &&
-                decide (s0.inFlightTransfers = 0)) }} := by
-  refine ⟨rfl, rfl, ?_⟩
+            false || ServingSafety.canRecyclePage (s0.refCount + 1 - 1) s0.pinned s0.inFlightTransfers }} := by
   have hstep1 : ServingSafety.PageStep s0 {{ s0 with refCount := s0.refCount + 1, inFreeQueue := false }} :=
     ServingSafety.PageStep.touch s0 halloc
   have hstep2 :
@@ -122,14 +100,16 @@ theorem refines_kv_lifecycle_touch_and_free (s0 : ServingSafety.PageState)
         {{ s0 with
             refCount := s0.refCount + 1 - 1
             inFreeQueue :=
-              false ||
-                (decide (s0.refCount + 1 - 1 = 0) && !s0.pinned &&
-                  decide (s0.inFlightTransfers = 0)) }} :=
+              false || ServingSafety.canRecyclePage (s0.refCount + 1 - 1) s0.pinned s0.inFlightTransfers }} :=
     ServingSafety.PageStep.release
       {{ s0 with refCount := s0.refCount + 1, inFreeQueue := false }} halloc (by dsimp; omega)
-  exact ServingSafety.kv_lifecycle_invariant hsafe
-    (ServingSafety.PageReachable.step hstep1
-      (ServingSafety.PageReachable.step hstep2 (ServingSafety.PageReachable.refl _)))
+  have hreach := ServingSafety.PageReachable.step hstep1
+    (ServingSafety.PageReachable.step hstep2 (ServingSafety.PageReachable.refl _))
+  have hmem := ServingSafety.memory_safety_and_reclaimability
+    x y 0 0 1 0 0 1 1 0 hy (by omega) (by omega) (by omega) hsafe hreach
+  have heq : prodRoundUp x y = ServingSafety.alignUp x y := rfl
+  rw [heq]
+  exact ⟨rfl, rfl, ⟨hmem.1.1.1, hmem.1.1.2.1, hmem.1.1.2.2 m hcov hdiv⟩, hmem.2.1⟩
 
 end AdapterBinding
 """
@@ -140,19 +120,18 @@ end AdapterBinding
                 "vllm/utils/math_utils.py",
                 "return ((x + y - 1) // y) * y",
                 "return ((x + y - 2) // y) * y",
-                "refines_kv_address_bijection",
+                "refines_memory_safety_and_reclaimability",
             ),
-            # Order inversion: incrementing ref_cnt BEFORE checking `ref_cnt == 0` MUST fail!
             MutationCase(
                 "vllm/v1/core/block_pool.py",
                 "if block.ref_cnt == 0 and not block.is_null:\n                self.free_block_queue.remove(block)\n            block.ref_cnt += 1",
                 "block.ref_cnt += 1\n            if block.ref_cnt == 0 and not block.is_null:\n                self.free_block_queue.remove(block)",
-                "refines_kv_lifecycle_touch_and_free",
+                "refines_memory_safety_and_reclaimability",
             ),
             MutationCase(
                 "vllm/v1/core/block_pool.py",
                 "[block for block in blocks_list if block.ref_cnt == 0 and not block.is_null]",
                 "[block for block in blocks_list]",
-                "refines_kv_lifecycle_touch_and_free",
+                "refines_memory_safety_and_reclaimability",
             ),
         ]

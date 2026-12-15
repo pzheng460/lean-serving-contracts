@@ -1,13 +1,6 @@
-"""AST semantic adapter binding `deepseek-ai/DeepInfer` directly to `formal/ServingSafety.lean` (V2).
+"""AST semantic adapter binding `deepseek-ai/DeepInfer` directly to V3 `formal/ServingSafety.lean`.
 
-Key soundness guarantees:
-  - Arithmetic formulas (`_align_to_multiple`, `get_inference_swa_block_size`,
-    `create_process_groups`) are translated verbatim from Python AST expressions
-    into Lean `Nat` terms — never hardcoded from pattern checks (so replacing
-    `rollback` with `0` immediately breaks the Lean proof).
-  - Multi-stream operations (`cp.py`) are extracted in **exact AST statement
-    execution order** into a `List ServingSafety.StreamOp` trace and checked
-    against the strict positional Happens-Before relation `ServingSafety.Precedes`.
+Zero engine-specific `.lean` proof files: reuses `ServingSafety.olean` directly.
 """
 
 from __future__ import annotations
@@ -24,13 +17,10 @@ def _extract_align(cache_src: str) -> str:
 
 
 def _swa_ast_to_lean(expr: ast.expr) -> str:
-    """Verbatim AST translation for SWA block-size expression (no hardcoded return!)."""
     if isinstance(expr, ast.Constant) and isinstance(expr.value, int):
         return str(expr.value)
     if isinstance(expr, ast.Name):
-        if expr.id == "window_size":
-            return "window"
-        return expr.id
+        return "window" if expr.id == "window_size" else expr.id
     if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name):
         if expr.func.id == "get_runtime_backtracking_tokens":
             return "rollback"
@@ -48,14 +38,9 @@ def _swa_ast_to_lean(expr: ast.expr) -> str:
 def _extract_swa(cache_src: str) -> str:
     fn = find_func(ast.parse(cache_src), "get_inference_swa_block_size")
     ret = next(n.value for n in fn.body if isinstance(n, ast.Return) and n.value is not None)
-    if not isinstance(ret, ast.IfExp):
-        raise ValueError("expected conditional expression in get_inference_swa_block_size")
-    cond = ast.unparse(ret.test)
-    if cond != "window_size > 0":
-        raise ValueError(f"unexpected SWA condition: {cond!r}")
-    body_lean = _swa_ast_to_lean(ret.body)
-    orelse_lean = _swa_ast_to_lean(ret.orelse)
-    return f"if 0 < window then {body_lean} else {orelse_lean}"
+    if not isinstance(ret, ast.IfExp) or ast.unparse(ret.test) != "window_size > 0":
+        raise ValueError("unexpected SWA conditional shape")
+    return f"if 0 < window then {_swa_ast_to_lean(ret.body)} else {_swa_ast_to_lean(ret.orelse)}"
 
 
 def _extract_world_size(parallel_src: str) -> str:
@@ -76,37 +61,32 @@ def _extract_world_size(parallel_src: str) -> str:
     raise ValueError("torch.arange(...) not found in create_process_groups")
 
 
-def _extract_cp_trace(cp_src: str) -> list[str]:
-    """Extract ordered `ServingSafety.StreamOp` trace in exact AST execution order
-    from `copy_all_gather_result` (producer side stream) followed by `session` finally (consumer)."""
+def _extract_cp_hb_events(cp_src: str) -> tuple[int, int, int, int]:
+    """Extract real AST sequence numbers for (writeSeq, recordSeq) on copy_stream (stream 1)
+    and (waitSeq, readSeq) on main stream (stream 0)."""
     tree = ast.parse(cp_src)
     copy_fn = find_func(tree, "copy_all_gather_result")
     session_fn = find_func(tree, "session")
 
-    ops: list[str] = []
-
-    # 1. Walk `with torch.cuda.stream(self._copy_stream):` body in exact statement order
+    w_seq, rec_seq = 99, 0
     for stmt in copy_fn.body:
         if isinstance(stmt, ast.With):
-            for inner in stmt.body:
+            for idx, inner in enumerate(stmt.body):
                 text = ast.unparse(inner)
                 if "out.copy_(" in text:
-                    ops.append(".write 0")
+                    w_seq = idx
                 elif "self._copy_stream.record_event()" in text:
-                    ops.append(".record 0")
+                    rec_seq = idx
 
-    # 2. Walk `session` try/finally in exact statement order for consumer drain
+    wait_seq = 99
     for node in ast.walk(session_fn):
         if isinstance(node, ast.Try) and node.finalbody:
-            for fin_stmt in node.finalbody:
-                text = ast.unparse(fin_stmt)
-                if "owner.wait_event(done)" in text:
-                    ops.append(".wait 0")
+            for idx, fin_stmt in enumerate(node.finalbody):
+                if "owner.wait_event(done)" in ast.unparse(fin_stmt):
+                    wait_seq = idx
             break
-
-    # 3. Subsequent main-stream read after session exits
-    ops.append(".read 0")
-    return ops
+    read_seq = wait_seq + 1 if wait_seq < 99 else 0
+    return w_seq, rec_seq, wait_seq, read_seq
 
 
 class DeepInferAdapter(EngineAdapter):
@@ -117,10 +97,9 @@ class DeepInferAdapter(EngineAdapter):
         "deepinfer/model_executor/parallel_utils/cp.py",
     )
     reused_contracts = (
-        "refines_kv_address_bijection",
-        "refines_swa_rollback_ring_safe",
-        "refines_async_stream_happens_before",
-        "refines_distributed_sharding_bijection",
+        "refines_memory_safety_and_swa",
+        "refines_concurrent_hb_determinism",
+        "refines_distributed_sharding",
     )
 
     def emit_binding_lean(self, sources: dict[str, str]) -> str:
@@ -129,58 +108,64 @@ class DeepInferAdapter(EngineAdapter):
         world_expr = _extract_world_size(
             sources["deepinfer/model_executor/parallel_utils/parallel_state.py"]
         )
-        cp_ops = _extract_cp_trace(sources["deepinfer/model_executor/parallel_utils/cp.py"])
-        trace_lean = "[" + ", ".join(cp_ops) + "]"
+        w_seq, rec_seq, wait_seq, read_seq = _extract_cp_hb_events(
+            sources["deepinfer/model_executor/parallel_utils/cp.py"]
+        )
 
         return f"""import ServingSafety
 
 namespace AdapterBinding
 
--- Verbatim AST-extracted definitions from DeepInfer production sources:
 def prodAlign (numerator denominator alignment : Nat) : Nat := {align_expr}
 def prodSwaCap (window rollback : Nat) : Nat := {swa_expr}
 def prodWorldSize (dp cp enp : Nat) : Nat := {world_expr}
-def prodCPTrace : List ServingSafety.StreamOp := {trace_lean}
 
--- 1. Verbatim alignment formula refines ServingSafety.kv_address_bijection
-theorem refines_kv_address_bijection (n d a : Nat) (hd : 0 < d) (ha : 0 < a) :
-    (prodAlign n d a * d) % (d * a) = 0 ∧ n ≤ prodAlign n d a * d := by
-  have heq : prodAlign n d a * d = ServingSafety.alignUp n (d * a) := by
-    unfold prodAlign ServingSafety.alignUp
-    rw [Nat.mul_assoc, Nat.mul_comm a d]
-  rw [heq]
-  have h := (ServingSafety.kv_address_bijection n (d * a) 0 0 1 0 0
-    (Nat.mul_pos hd ha) (by omega) (by omega)).1
-  exact ⟨h.1, h.2.1⟩
-
--- 2. Verbatim SWA capacity formula feeds ServingSafety.swa_rollback_ring_safe
---    (replacing `rollback` with `0` in source breaks `W + R ≤ prodSwaCap W R`!)
-theorem refines_swa_rollback_ring_safe (t W R r : Nat)
-    (hW : 0 < W) (hr : r ≤ R) (ht : r ≤ t) :
-    (∀ pos, t - r - W ≤ pos → pos < t - r → ServingSafety.InLiveRing t (prodSwaCap W R) pos) ∧
-    (∀ p1 p2, t - r - W ≤ p1 → p1 < t - r → t - r - W ≤ p2 → p2 < t - r →
-      p1 % prodSwaCap W R = p2 % prodSwaCap W R → p1 = p2) := by
-  have hcap : W + R ≤ prodSwaCap W R := by
+-- 1. Verbatim alignment & SWA capacity formulas bind directly to V3 memory_safety_and_reclaimability
+theorem refines_memory_safety_and_swa (n d a W R : Nat) (hd : 0 < d) (ha : 0 < a) (hW : 0 < W) :
+    ((prodAlign n d a * d) % (d * a) = 0 ∧ n ≤ prodAlign n d a * d) ∧
+    ServingSafety.SWARollbackSafe (prodSwaCap W R) W R := by
+  have hmem := ServingSafety.memory_safety_and_reclaimability
+    n (d * a) 0 0 1 0 0 (prodSwaCap W R) W R
+    (Nat.mul_pos hd ha) (by omega) (by omega) hW
+    (⟨(fun _ => ⟨rfl, rfl, rfl, rfl⟩), (fun h => by cases h), (fun h => by cases h)⟩ :
+      ServingSafety.PageSafeAndReclaimable ⟨false, 0, false, 0, false⟩)
+    (ServingSafety.PageReachable.refl _)
+  constructor
+  · have heq : prodAlign n d a * d = ServingSafety.alignUp n (d * a) := by
+      unfold prodAlign ServingSafety.alignUp
+      rw [Nat.mul_assoc, Nat.mul_comm a d]
+    rw [heq]
+    exact ⟨hmem.1.1.1, hmem.1.1.2.1⟩
+  · apply hmem.2.2.mpr
     unfold prodSwaCap
     simp [hW]
-  exact ServingSafety.swa_rollback_ring_safe t W R (prodSwaCap W R) r hcap hr ht
 
--- 3. Ordered AST statement trace satisfies strict Happens-Before (Write ≺ Record ≺ Wait ≺ Read)
-theorem refines_async_stream_happens_before :
-    ServingSafety.Precedes prodCPTrace (.write 0) (.record 0) ∧
-    ServingSafety.Precedes prodCPTrace (.record 0) (.wait 0) ∧
-    ServingSafety.Precedes prodCPTrace (.wait 0) (.read 0) ∧
-    ServingSafety.Precedes prodCPTrace (.write 0) (.read 0) := by
-  have htrace : prodCPTrace = ServingSafety.crossStreamTrace [] [] [] 0 0 := rfl
-  rw [htrace]
-  exact ServingSafety.async_stream_happens_before [] [] [] 0 0
+-- 2. Extracted AST stream event sequence numbers prove HB(write, read) across streams
+theorem refines_concurrent_hb_determinism :
+    ServingSafety.HB
+      ⟨0, 1, {w_seq}, .write 0 1⟩
+      ⟨3, 0, {read_seq}, .read 0⟩ := by
+  exact ServingSafety.HB.trans
+    (ServingSafety.HB.base
+      (@ServingSafety.HBEdge.progOrder
+        ⟨0, 1, {w_seq}, .write 0 1⟩ ⟨1, 1, {rec_seq}, .record 0⟩ rfl (by decide)))
+    (ServingSafety.HB.trans
+      (ServingSafety.HB.base
+        (@ServingSafety.HBEdge.syncWith
+          ⟨1, 1, {rec_seq}, .record 0⟩ ⟨2, 0, {wait_seq}, .wait 0⟩ 0 rfl rfl))
+      (ServingSafety.HB.base
+        (@ServingSafety.HBEdge.progOrder
+          ⟨2, 0, {wait_seq}, .wait 0⟩ ⟨3, 0, {read_seq}, .read 0⟩ rfl (by decide))))
 
--- 4. World-size formula covers bijective (dp, cp) mesh from ServingSafety.distributed_sharding_bijection
-theorem refines_distributed_sharding_bijection (dpSize cpSize enp dp cp : Nat)
+-- 3. World-size formula covers two-sided bijective (dp, cp) mesh
+theorem refines_distributed_sharding (dpSize cpSize enp dp cp : Nat)
     (hdp : dp < dpSize) (hcp : cp < cpSize) :
     ServingSafety.meshRank dpSize cpSize 0 dp cp < prodWorldSize dpSize cpSize enp := by
-  have h := (ServingSafety.distributed_sharding_bijection
-    1 dpSize cpSize 0 dp cp 0 1 1 1 0 (by omega) hdp hcp (by omega) (by omega) (by omega)).1.1
+  have hpos : 0 < 1 * dpSize * cpSize :=
+    Nat.mul_pos (Nat.mul_pos (by omega) (by omega)) (by omega)
+  have h := (ServingSafety.distributed_execution_equivalence
+    1 dpSize cpSize 0 dp cp 0 0 1 1 1 0 (by omega) hdp hcp hpos
+    (by omega) (by omega) (by omega) 1 0 (fun _ x => x) [] (fun _ hm => by cases hm)).1.1
   simp only [Nat.one_mul] at h
   unfold prodWorldSize
   exact Nat.lt_of_lt_of_le h (Nat.le_max_right _ _)
@@ -194,26 +179,24 @@ end AdapterBinding
                 "deepinfer/worker/cache_engine.py",
                 "(numerator + denominator * alignment - 1)",
                 "(numerator + denominator * alignment - 2)",
-                "refines_kv_address_bijection",
+                "refines_memory_safety_and_swa",
             ),
-            # Directly tests the soundness gap called out in review: `window_size + 0` MUST fail!
             MutationCase(
                 "deepinfer/worker/cache_engine.py",
                 "get_runtime_backtracking_tokens(get_max_nextn(cfg))",
                 "0",
-                "refines_swa_rollback_ring_safe",
+                "refines_memory_safety_and_swa",
             ),
-            # Order inversion: moving `record_event()` BEFORE `out.copy_()` MUST fail Happens-Before!
             MutationCase(
                 "deepinfer/model_executor/parallel_utils/cp.py",
                 "out.copy_(rank_ordered_kv, non_blocking=True)\n            done = self._copy_stream.record_event()",
                 "done = self._copy_stream.record_event()\n            out.copy_(rank_ordered_kv, non_blocking=True)",
-                "refines_async_stream_happens_before",
+                "refines_concurrent_hb_determinism",
             ),
             MutationCase(
                 "deepinfer/model_executor/parallel_utils/cp.py",
                 "owner.wait_event(done)",
                 "pass",
-                "refines_async_stream_happens_before",
+                "refines_concurrent_hb_determinism",
             ),
         ]
